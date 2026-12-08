@@ -31,7 +31,8 @@
   `src/qarp_extension_template/_engine.py`, `tests/test_engine.py`.
 - Tests: `tests/test_devices/test_pauli_channel_table.py` (new),
   `tests/test_engines/test_extension_contract.py` (new),
-  `tests/test_engines/test_capability_validation.py`,
+  `tests/test_engines/test_capability_validation.py`, `tests/conftest.py`
+  (`_StubEngine` declares both `Consumes` members),
   `tests/test_algorithms/test_composite/test_qite.py`,
   `tests/test_testing/__init__.py`, `tests/test_testing/test_engine_checks.py`,
   `tests/test_testing/test_modeler_checks.py` (new),
@@ -114,20 +115,20 @@ and in the new conventions §20, and pinned by a signature test.  §15's
 
 | Hook | Kind | Default | Contract |
 |---|---|---|---|
-| `Engine.__init__(*, seed=None, n_shots=10_000)` | call it first | sets `_seed`, `_n_shots`, `_primitives = []` | A subclass calls it before setting its own state.  `n_shots` must be a positive integer (`int` or `np.integer`, not `bool`) or `Shots.EXACT`, else `ValueError` (`TypeError` for another type).  The in-tree engines are moved onto it. |
-| `_compile_one(flat, block_n_qubits)` | required | raises | Returns `(commands, sim_n_qubits, layout)`.  `layout` is `None` unless routing permuted the register; the base only threads it through. |
+| `Engine.__init__(*, seed=None, n_shots=10_000)` | call it first | sets `_seed`, `_n_shots`, `_primitives = []` | A subclass calls it before setting its own state.  `n_shots` must be a positive integer (`int` or `np.integer`) or `Shots.EXACT`: 0 or a negative integer is a `ValueError`; a `bool`, a float or any other type is a `TypeError`.  The in-tree engines are moved onto it. |
+| `_compile_one(flat, block_n_qubits)` | required | raises | Returns `(commands, sim_n_qubits, layout)`.  `layout` is `None` unless routing permuted the register.  The base only threads it through: an engine that routes maps results back to logical order itself (below). |
 | `_compile_stamp()` | override when compile reads settings | `(type(self),)` | Every setting `_compile_one` reads.  Reuse under `build(rebuild=False)` keys on it. |
-| `_dispatch_one(prim, compiled, ordinal, params)` | required | raises | Binds `params`, simulates each `CompiledCircuit`, returns `(prim.run(results), ordinal + seed-consuming runs)`.  Results are in `prim.sub_blocks` order.  Circuit `k` is seeded with `_circuit_seed(ordinal + k)`. |
-| `_sweep(prims, compiled_per_prim, param_sets, shots_override)` | required (abstract) | — | `results[set][prim]`.  Never calls `build()`.  The gradient path calls it with rewritten copies of `compiled`. |
+| `_dispatch_one(prim, compiled, ordinal, params)` | required | raises | Binds `params` and returns `(result, ordinal + seed-consuming runs)`.  Three branches, by what the primitive needs: `consumes is COUNTS` with finite shots → simulate each `CompiledCircuit` and return `prim.run(results)`, results in `prim.sub_blocks` order, circuit `k` seeded with `_circuit_seed(ordinal + k)`; `COUNTS` with `_resolve_shots(prim) is EXACT` (reachable only when `provides_amplitudes` is true) → `prim.run` on one `ExactResult` per circuit, consuming no seed; `AMPLITUDES` (only when declared in `supported_consumes`) → `prim.run_from_amplitudes(substituted_streams, simulator=sim)`, where `sim` has `statevector(commands, n_qubits)`.  An engine that routes passes each sampled result through `qx.reindex_sampling_result` with the layout's final map before `prim.run`, and, if it sets `supports_initial_state`, rejects `initial_state` on a routed circuit with `CapabilityError`. |
+| `_sweep(prims, compiled_per_prim, param_sets, shots_override)` | required (abstract) | — | `results[set][prim]`, each set evaluated with the same three branches as `_dispatch_one`.  Never calls `build()`.  The gradient path calls it with rewritten copies of `compiled`. |
 | `_post_compile_check(prim, compiled, layout)` | optional | no-op | Rejects a compiled circuit with `CapabilityError`. |
 | `_pre_run()` | optional | no-op | Per-call state sync before dispatch. |
 | `_pre_dispatch_check(prim)` | optional | no-op | Per-call rejection before dispatch. |
 | `_routed()` | override if the engine routes | `False` | `True` when a `layout` can be a non-identity map. |
-| `_host_statevector_simulator(n_qubits)` | optional | `None` | `None`, or an object whose `statevector(commands, n_qubits, *, initial_state=None)` takes the uncompiled native gate stream and returns LSB amplitudes in logical order.  An engine that returns one and routes also overrides `_routed`. |
-| `provides_amplitudes` | property | `True` | `False` for any engine whose noise cannot be switched off. |
-| `supported_consumes` | new class attribute | `frozenset({COUNTS, AMPLITUDES})` | The `Consumes` members the engine handles. |
+| `_host_statevector_simulator(n_qubits)` | optional | `None` | `None`, or an object whose `statevector(commands, n_qubits)` takes the uncompiled native gate stream and returns LSB amplitudes in logical order; when the engine sets `supports_initial_state`, that `statevector` also takes `initial_state=` (`CudaqSimulator.statevector` does not, and `CudaqEngine` does not set the flag).  An engine that returns one and routes also overrides `_routed`. |
+| `provides_amplitudes` | property | `True` | `False` for any engine whose noise cannot be switched off.  While true, the engine serves `n_shots=EXACT` (the `_dispatch_one` EXACT branch). |
+| `supported_consumes` | new class attribute | `frozenset({COUNTS})` | The `Consumes` members the engine handles.  `QarpEngine` and `CudaqEngine` declare `{COUNTS, AMPLITUDES}`. |
 | `supports_initial_state` | class attribute | `False` | As today (§14): primitives carrying `initial_state`. |
-| `gradient_methods` | class attribute | `frozenset()` | Registry names.  Parameter shift, finite differences and SPSA run through `_sweep`.  Adjoint also needs `_adjoint_gradients` and amplitudes.  Parameter shift assumes the noise does not depend on the shifted parameters. |
+| `gradient_methods` | class attribute | `frozenset()` | Registry names (`"default"`, `"adjoint"`, `"parameter-shift"`, `"finite-diff"`, `"spsa"`).  Parameter shift, finite differences and SPSA run through `_sweep`.  Adjoint also needs `_adjoint_gradients` and amplitudes.  `"default"` resolves to `"adjoint"` when the engine declares it, provides amplitudes and the primitive is eligible, else to `"parameter-shift"`, which must then be declared too.  Parameter shift assumes the noise does not depend on the shifted parameters. |
 | `resource_modeler()` | optional | `None` | As today (§19). |
 | `_circuit_seed(ordinal)` | call, do not override | prime stride (§14) | The per-circuit seed. |
 | `_resolve_shots(prim, override=None)` | call, do not override | — | `override` > `prim.n_shots` > engine default; may return `Shots.EXACT`. |
@@ -138,36 +139,43 @@ and in the new conventions §20, and pinned by a signature test.  §15's
 `_build_generation` and `_gradient_rng_state` on the engine (`_gradients.py:394-398`,
 `_engine.py:343`).  A subclass must not define them.
 
-**Internal hooks.**  Hooks outside the table stay internal and may change in a patch
-release: `_plan_unbuilt`, `_plan_built`, `_resident_simulator`, `_adjoint_gradients`,
-`_validate_primitive`, `_validate_flat_commands`, `_needs_amplitudes`, `_batch_setup`.
-Their base defaults give a third-party engine the right behaviour: no structured plan
-and no resident simulator.
+**Internal hooks.**  Every underscore member of `Engine` not in the table is internal
+and may change in a patch release, for example `_plan_unbuilt`, `_plan_built`,
+`_resident_simulator`, `_adjoint_gradients`, `_validate_primitive` and
+`_default_gradient_method`.  Their base defaults give a third-party engine the right
+behaviour: no structured plan, and a `_resident_simulator` that raises
+`CapabilityError`.
 
 Three small changes make the base safe for engines core has not seen:
 
 - **`supported_consumes`.**  `_validate_primitive` raises `CapabilityError` for a
-  primitive whose `consumes` is not in the engine's set.  The base default lists the
-  two current members explicitly, not `frozenset(Consumes)`, so a future member
-  (`Consumes.OBSERVABLE` is queued in `to_do.md`) is opt-in.  An engine that branches
-  `AMPLITUDES` / else-counts then never receives it by mistake.
+  primitive whose `consumes` is not in the engine's set, as its first check, with a
+  message naming `supported_consumes`.  The base default is `{COUNTS}`: a third-party
+  engine opts into `AMPLITUDES`, and into any future member (`Consumes.OBSERVABLE` is
+  queued in `to_do.md`), by declaring it.  `QarpEngine`, `CudaqEngine` and the test
+  `_StubEngine` declare `{COUNTS, AMPLITUDES}`, so in-tree behaviour does not change.
 - **The noiseless guard reads the capability.**  A `requires_noiseless` primitive is
   rejected when `not self.provides_amplitudes`, as well as when an enabled
   `noise_model` is present.  On `QarpEngine` the two agree (`provides_amplitudes` is
   "no enabled noise model", `_qarp_engine.py:251`), so in-tree behaviour does not
   change.  The message tells the user to disable `engine.noise_model` only when the
   engine has one; otherwise it says that the engine is inherently noisy.
-- **`QITE` drops its class check.**  The existing `_amplitude_simulator` probe already
-  raises `CapabilityError` when `_host_statevector_simulator` returns `None`, or when
-  noise or routing closes the statevector path.  The table above makes the
-  `initial_state=` keyword part of that hook's contract.  The error names the missing
-  capability, not `QarpEngine`.
+- **`QITE` checks capabilities, not the class.**  It requires
+  `engine.supports_initial_state`, which promises a host `statevector` taking
+  `initial_state=` (table above), and then the existing `_amplitude_simulator` probe,
+  which raises `CapabilityError` when `_host_statevector_simulator` returns `None` or
+  when noise or routing closes the statevector path.  `CudaqEngine` is rejected at
+  construction, as it is today.  The error names the missing capability, not
+  `QarpEngine`.
 
 ### 2. A constructible `qx.SamplingResult`
 
 `SamplingResult(counts, n_shots, n_qubits, *, n_cbits=0, cbit_history=())`.  `counts`
-is taken as a `dict` and converted by hand, so every violation is a `ValueError`, not a
-nanobind `TypeError`.  It rejects:
+is taken as an `nb::dict` and each key and value converted through `operator.index`, so
+`np.int64` keys from `np.unique` work.  `cbit_history` is taken as an `nb::sequence` of
+sequences read by truthiness, so `numpy` booleans and 0/1 integers work: nanobind's
+`std::vector<bool>` caster accepts only Python `bool`.  Every violation below is a
+`ValueError`, not a nanobind `TypeError`.  It rejects:
 - `n_shots < 1` (0 is statevector mode, and `probability()` divides by it);
 - `n_qubits` outside `0..64`;
 - a negative key, or a key with bits at or above `n_qubits` (tested as
@@ -199,8 +207,8 @@ engine-level callback can be added later without breaking anything.
   `NoiseModel` channel of the same kind.  A qubit need not be one the command touches,
   so rows can express spectator and crosstalk errors.  Kraus rows are not offered,
   because state-dependent channels are `NoiseModel`'s domain.  A row whose
-  probabilities are all zero is kept for validation but never drawn: the CSR layout
-  built with the table excludes it, so it costs no draws.
+  probabilities are all zero is kept for validation and counted by `size()`, but
+  excluded from `after(i)`, so it is never drawn.
 - **Order and composition.**  After command *i* is applied: first the `NoiseModel`
   channel for its gate type, then the table's rows for *i* in insertion order.  Pauli
   channels commute, but a Kraus channel in the `NoiseModel` does not, so the order is
@@ -236,7 +244,9 @@ engine-level callback can be added later without breaking anything.
 - **`batch_run`** takes `pauli_channels: Sequence[PauliChannelTable] | None`, with
   either one table shared by every set or one table per set.  Any other length is a
   `ValueError`.  Substitution keeps command indices, so a table stays valid across
-  sets.
+  sets.  The binding takes a `std::vector<PauliChannelTable>` (nanobind has no
+  `std::span` caster) and passes a span to C++.  `batch_run` keeps its `seed + i`
+  per-set seeds (see the seed note).
 - **Not on `CudaqSimulator`**, `program_run`, `statevector` or `unitary_matrix`.
   None of them takes a table argument, so nothing is dropped silently.
 - **Cost.**  Per shot: one offset lookup per command, one uniform draw per row, and one
@@ -244,8 +254,11 @@ engine-level callback can be added later without breaking anything.
   command index once, when it is built; `run` validates it in one pass over the rows.
 
 Python builds a table from arrays in one call, with no Python loop per row.  The array
-arguments are bound as `nb::ndarray` with declared shapes, as `initial_state` is, so
-the stub records them:
+arguments are bound as `nb::ndarray` with declared shapes, so the stub records them.
+Index arrays (`command`, `qubit`, `qubits`) are `int64` bound with `.noconvert()`:
+nanobind otherwise converts dtypes implicitly, so a float array would truncate in
+silence, and a cast to `uint32` would wrap −1.  A negative index is a `ValueError`, and
+a non-integer dtype a `TypeError`.  `probs` is `float64`:
 
 ```python
 t = qx.PauliChannelTable(command=idx, qubit=q, probs=p)                 # one-qubit rows
@@ -263,23 +276,26 @@ re-bumps on rebase.
 `qarp.testing` is a new public namespace, listed in `qarp.__all__` and in the
 package docstring.  `import qarp` does not import it (§15 thin top level).  Its
 `__init__` only re-exports from its `_` modules and binds no other name, so
-`test_all_equals_runtime_namespace` holds.  It uses plain `assert` statements and raises
-`AssertionError`, so an extension's own test runner, pytest or not, reports failures
-and core needs no pytest dependency.  Each failure message names the check and the §20
+`test_all_equals_runtime_namespace` holds.  It raises `AssertionError(msg)` explicitly,
+never through an `assert` statement, which `python -O` strips.  An extension's own test
+runner, pytest or not, then reports failures, and core needs no pytest dependency.  Each failure message names the check and the §20
 clause it enforces.  Algorithm classes are imported inside the functions, which keeps
 `import qarp.testing` cheap.
 
 - `check_engine(make_engine, *, noiseless=True, n_shots=4000)`.  `make_engine(seed)`
   returns a fresh engine.  The groups:
-  1. *Structure:* an `Engine` subclass; `_seed` and `_n_shots` set and
-     `_primitives == []` after construction; `supported_consumes` ⊆ `Consumes`;
-     `gradient_methods` ⊆ the registry names; no reserved attribute defined on the
-     class.
+  1. *Structure:* an `Engine` subclass; after construction `_seed` equals the seed
+     passed to `make_engine`, `_n_shots` is a positive integer or `EXACT`, and
+     `_primitives == []`; `supported_consumes` ⊆ `Consumes`; `gradient_methods` ⊆ the
+     registry names; no reserved attribute defined on the class.
   2. *Shapes:* `run()` returns one result per built primitive; `batch_run` returns
      `[set][prim]`.  `cbit_history` may be empty or hold empty rows when there are no
      cbits.
   3. *Rejections:*
-     - a primitive with an undeclared `consumes` raises `CapabilityError` at `build`;
+     - when `provides_amplitudes` is true and `AMPLITUDES` is undeclared, a
+       `StateVector` raises `CapabilityError` at `build`, with a message naming
+       `supported_consumes` (with `provides_amplitudes` false the amplitudes guard
+       would fire instead, so the check would not tell the two apart);
      - when `provides_amplitudes` is false, `n_shots=EXACT` and a `requires_noiseless`
        primitive both raise `CapabilityError`;
      - an undeclared gradient method raises `CapabilityError`.
@@ -288,19 +304,27 @@ clause it enforces.  Algorithm classes are imported inside the functions, which 
      everything, is skipped and reported as skipped.
   4. *Seeds:*
      - two engines with equal seeds give equal `run()` and `batch_run` results;
-     - two engines with different seeds give different counts for `H` on 8 qubits;
+     - engines seeded `12345` and `2_000_000_011` give counts for `H` on 8 qubits with
+       a total variation distance above 0.05.  The two seeds are more than `n_shots`
+       apart and differ mod 100,003, so no per-shot stream is shared on a trajectory
+       path (`qarp_simulator.cpp:1158`) and no circuit seed coincides;
      - two identical `Sampler`s built together give different counts (per-circuit
        decorrelation, §14).
   5. *Reuse:* `build(rebuild=False)` under an unchanged stamp keeps the compiled
      records.
-  6. *Values* (with `noiseless=True` only), all analytic:
+  6. *Values* (with `noiseless=True` only), all analytic, at the fixed seed `12345`:
      - `X` on qubit 0 of three gives the outcome `(1, 0, 0)` with certainty, which
        checks LSB order;
      - `H` gives P(1) = ½;
      - `Ry(θ)` swept by `batch_run` over θ ∈ {0, π/3, π/2, π} gives
        P(1) = sin²(θ/2);
-     - `PauliAveraging` of Z + X on `Ry(θ)|0⟩` gives cos θ + sin θ.  That takes two
-       measurement groups, so it checks the order of results;
+     - `PauliAveraging` of Z + 2X on `Ry(π/3)|0⟩` gives cos θ + 2 sin θ = 2.232.  That
+       takes two measurement groups with unequal weights, so swapped results give 1.866
+       and fail.  The tolerance is 5σ with σ = √((1 − ⟨Z⟩²) + 4(1 − ⟨X⟩²)) / √n;
+     - when `provides_amplitudes` is true, `X` on qubit 0 at `n_shots=EXACT` gives
+       `(1, 0, 0)` with probability exactly 1;
+     - when `AMPLITUDES` is declared, the `StateVector` overlap ⟨0|Ry(θ)|0⟩ = cos(θ/2)
+       at 1e-12;
      - if `"parameter-shift"` is declared, `run_gradient` gives d⟨Z⟩/dθ = −sin θ.
 
      A sampled probability is compared at five binomial standard deviations for the
@@ -331,22 +355,28 @@ The kit is the reusable form of `_StubEngine` and `CountRzModeler`.  Those two s
   - one engine.
 
   `CrosstalkEngine(p, seed=None, n_shots=10_000)` is a counts-only engine.  After every
-  two-qubit gate it applies a Z error with probability `p` to each neighbouring
+  unitary gate acting on exactly two qubits (not `Barrier`, `Measure`, `Reset`, `GPhase`
+  or a branch marker) it applies a Z error with probability `p` to each neighbouring
   spectator qubit, through a `PauliChannelTable` built per circuit evaluation.  A
   spectator is a logical index ±1 from a gate qubit that the gate does not act on, and
-  each spectator gets one row even when it neighbours both gate qubits.  This is
-  logical-index adjacency, not device coupling.  The engine:
+  each spectator gets one row even when it neighbours both gate qubits.  Gates on three
+  or more qubits get no rows.  This is logical-index adjacency, not device coupling.
+  The engine:
   - compiles by returning the flat stream unchanged, with no optimisation, because
     noise attaches to compiled commands and an optimiser would cancel gates across the
     noise sites;
   - declares `supported_consumes = {COUNTS}`, `provides_amplitudes = False`, and the
     gradient methods `{"default", "parameter-shift", "finite-diff", "spsa"}` (its noise
     does not depend on the parameters);
-  - derives each set's and circuit's seed with `numpy.random.SeedSequence`, not
-    `seed + k` (see the seed note below).
+  - seeds circuit `k` with `_circuit_seed(ordinal + k)`, as the hook table requires,
+    and derives the per-set seeds from it with
+    `SeedSequence(circuit_seed).spawn(n_sets)`, each read as one `uint32` through
+    `generate_state(1)[0]`.  Its `_sweep` calls `run` once per set with those seeds,
+    never `batch_run`, whose per-set seeds are `seed + i` (see the seed note below).
 
   Its `tests/test_engine.py` runs `check_engine` with `p = 0` (`noiseless=True`) and
-  `p = 0.05` (`noiseless=False`), plus one analytic test.  Spectator crosstalk is
+  `p = 0.05` (`noiseless=False`), plus one analytic test at 20,000 shots with tolerance
+  5√(p(1 − p)/n) ≈ 0.0077.  Spectator crosstalk is
   generic, is not expressible with a per-gate-type `NoiseModel`, and needs the table.
 - **The template is CI surface.**  `tests/test_templates/test_extension_template.py`
   runs the template's tests in a subprocess with `PYTHONPATH` set to
@@ -402,8 +432,10 @@ The kit is the reusable form of `_StubEngine` and `CountRzModeler`.  Those two s
   - `tests/test_templates/` becomes the second subject-under-test exception, beside
     `tests/test_docs/`.
 - New §20 *Extension contract*, *References* renumbered §21:
-  - Core never imports, tests or vendors an extension.  An extension pins
-    `openqarp~=X.Y.Z` (RELEASING.md *Versioning*).
+  - Core never imports, tests or vendors an extension.  `templates/extension/` is the
+    in-tree example of one, not an extension: it is the §15 consumer-tree exception,
+    tested by `tests/test_templates/`.  An extension pins `openqarp~=X.Y.Z`
+    (RELEASING.md *Versioning*).
   - The stable extension surface:
     - every public `__all__`;
     - the `Engine` hook table and reserved names above;
@@ -418,8 +450,9 @@ The kit is the reusable form of `_StubEngine` and `CountRzModeler`.  Those two s
     in `CHANGELOG.md` under *Changed*, prefixed "Extension contract:".  The signature
     test fails until the pinned table is edited.
   - Core algorithms dispatch on declared capabilities (`supports_initial_state`,
-    `provides_amplitudes`, `supported_consumes`, `gradient_methods`,
+    `provides_amplitudes`, `supported_consumes`, `gradient_methods`, `_routed()`,
     `_host_statevector_simulator`, `resource_modeler()`), never on an engine's class.
+    `_resident_simulator` stays internal, and its base raises `CapabilityError`.
   - An engine handles only the `Consumes` members it declares, and a new member is
     opt-in.
   - An engine whose noise cannot be switched off reports
@@ -429,8 +462,8 @@ The kit is the reusable form of `_StubEngine` and `CountRzModeler`.  Those two s
   - Parameter shift assumes the noise does not depend on the shifted parameters.  An
     engine whose noise does declares only finite differences and SPSA.
   - Core adds generic hooks only.  An extension's model lives in the extension.
-  - Seeds below `_circuit_seed` are the engine's.  Derive sub-streams with
-    `SeedSequence`, not `seed + k`.
+  - Circuit `k` of a call is seeded with `_circuit_seed(ordinal + k)`.  Seeds below
+    that are the engine's: derive sub-streams with `SeedSequence`, not `seed + k`.
 - `AGENTS.md`: add §20 to the "read before touching" list, and the template to the
   mypy command.
 
@@ -441,8 +474,12 @@ A trajectory run seeds shot *s* with `base + s` (`qarp_simulator.cpp:1158`), and
 So set *i* + 1 replays set *i*'s per-shot streams shifted by one shot, and noisy
 `batch_run` sets carry correlated noise.  Fixing this changes every seeded noisy or
 mid-circuit result, which is a breaking change, so it goes to `to_do.md` under
-*Breaking changes waiting for a minor release*.  The guide and the template derive
-sub-seeds with `SeedSequence`, so extensions avoid the overlap now.
+*Breaking changes waiting for a minor release*.  The entry also records the circuit
+stride: `_circuit_seed` steps by 100,003, so circuits of one call share per-shot
+streams once `n_shots` exceeds 100,003 on a trajectory path.  The guide and the
+template derive sub-seeds with `SeedSequence`, which makes overlaps rare and
+uncorrelated rather than systematic: the simulator still runs shots `base … base + n −
+1`, so two seeds closer than `n_shots` share streams, about M²·n/2³³ pairs over M runs.
 
 ### Non-goals
 
@@ -463,7 +500,8 @@ Everything is additive, apart from one validation that rejects only meaningless 
   which `QarpEngine` and `CudaqEngine` accept today without validating.  None was ever a
   meaningful shot count, and `np.integer` stays accepted.  It is listed under
   *Changed*.
-- `supported_consumes` defaults to both current members, so it rejects nothing today.
+- `supported_consumes` defaults to `{COUNTS}`, and the in-tree engines declare both
+  current members, so it rejects nothing in-tree.
 - An undeclared gradient already raises `CapabilityError` (`_gradients.py:91`).
 - The noiseless guard rejects more only for an engine with
   `provides_amplitudes = False` and no `noise_model`, which no in-tree engine is.
@@ -478,12 +516,13 @@ extensions pin that patch.
 ```python
 # qarp.engines.Engine (src/qarp/engines/_engine.py)
 class Engine(ABC):
-    supported_consumes: frozenset[Consumes] = frozenset({Consumes.COUNTS, Consumes.AMPLITUDES})
+    supported_consumes: frozenset[Consumes] = frozenset({Consumes.COUNTS})
     supports_initial_state: bool = False
     gradient_methods: frozenset[str] = frozenset()
 
     def __init__(self, *, seed: Optional[int] = None, n_shots: Union[int, Shots] = 10_000) -> None:
-        # validates n_shots: positive int or Shots.EXACT
+        # n_shots: positive int / np.integer (ValueError for <= 0) or Shots.EXACT;
+        # bool, float or another type is a TypeError
         self._seed = seed
         self._n_shots = n_shots
         self._primitives: list[Runnable] = []
@@ -504,16 +543,16 @@ class Engine(ABC):
 ```python
 # qarpx (bindings.cpp; stub regenerated)
 class SamplingResult:
-    def __init__(self, counts: dict[int, int], n_shots: int, n_qubits: int, *,
-                 n_cbits: int = 0, cbit_history: Sequence[Sequence[bool]] = ()) -> None: ...
+    def __init__(self, counts: Mapping[SupportsIndex, SupportsIndex], n_shots: int, n_qubits: int, *,
+                 n_cbits: int = 0, cbit_history: Sequence[Sequence[object]] = ()) -> None: ...
 
 class PauliChannelTable:
-    def __init__(self, command: Annotated[NDArray[np.uint32], dict(shape=(None,))],
-                 qubit: Annotated[NDArray[np.uint32], dict(shape=(None,))],
+    def __init__(self, command: Annotated[NDArray[np.int64], dict(shape=(None,))],
+                 qubit: Annotated[NDArray[np.int64], dict(shape=(None,))],
                  probs: Annotated[NDArray[np.float64], dict(shape=(None, 3))]) -> None: ...
     @staticmethod
-    def two_qubit(command: Annotated[NDArray[np.uint32], dict(shape=(None,))],
-                  qubits: Annotated[NDArray[np.uint32], dict(shape=(None, 2))],
+    def two_qubit(command: Annotated[NDArray[np.int64], dict(shape=(None,))],
+                  qubits: Annotated[NDArray[np.int64], dict(shape=(None, 2))],
                   probs: Annotated[NDArray[np.float64], dict(shape=(None, 15))]) -> PauliChannelTable: ...
     def __add__(self, other: PauliChannelTable) -> PauliChannelTable: ...
     def __len__(self) -> int: ...   # every row, all-zero rows included
@@ -549,7 +588,8 @@ public:
     [[nodiscard]] std::span<const PauliChannelRow> after(std::size_t i) const;
 };
 // QarpSimulator::run gains `const PauliChannelTable* pauli_channels = nullptr`;
-// batch_run gains `std::span<const PauliChannelTable> pauli_channels = {}` (size 0, 1 or n_sets).
+// batch_run gains `std::span<const PauliChannelTable> pauli_channels = {}` (size 0, 1 or n_sets);
+// the binding takes std::vector<PauliChannelTable> and passes a span.
 ```
 
 ```python
@@ -570,27 +610,27 @@ says otherwise.
 | One-qubit row between `H` … `H`: P(1) = p_y + p_z | analytic | same |
 | Spectator row (on a qubit the command does not touch) flips only that qubit: P(spectator = 1) = p_x + p_y | analytic | same |
 | Two-qubit order, superdense coding: Bell pairs (q0, a0) and (q1, a1) by `H`, `CX`; a row on (q0, q1) with `p[k] = 1`; decoding by `CX`, `H`.  Each of the 15 `k` gives its own deterministic 4-bit outcome (I → 00, X → a = 1, Z → q = 1, Y → both, per qubit), which pins `p[k]` ↔ (Pauli on `qubits[0]`, Pauli on `qubits[1]`) | analytic, superdense-coding table | same |
-| Two rows on one command compose: P(flip) = p₁(1 − p₂) + p₂(1 − p₁) | analytic | same |
+| Two rows `(p₁, 0, 0)` and `(p₂, 0, 0)` on the measured qubit of one command compose: P(flip) = p₁(1 − p₂) + p₂(1 − p₁) | analytic | same |
 | `NoiseModel` bit flip on `X` plus a table row: P(flip) = p₁(1 − p₂) + p₂(1 − p₁) | analytic | same |
-| Random 3-qubit Clifford+Rz circuits (no recorded `Measure`, no condition) with random tables of ≤ 4 one-qubit or ≤ 2 two-qubit rows: TVD ≤ 0.03 at 20,000 shots (Bretagnolle–Huber–Carol at δ = 1e-9 gives 0.026) | exact mixture by enumerating the Pauli patterns (≤ 256, zero weights skipped), each run with the Paulis inserted as explicit `qx.Command`s through the noiseless `statevector`, independent of the table code | same |
+| 20 seeded random 3-qubit Clifford+Rz circuits (no recorded `Measure`, no condition) with seeded random tables of ≤ 4 one-qubit or ≤ 2 two-qubit rows: TVD ≤ 0.03 at 20,000 shots (Bretagnolle–Huber–Carol at δ = 1e-9 gives 0.026) | exact mixture by enumerating the Pauli patterns (≤ 256, zero weights skipped), each run with the Paulis inserted as explicit `qx.Command`s through the noiseless `statevector`, independent of the table code | same |
 | A row on a gate whose classical condition is false, and a row in a branch not taken, have no effect | analytic | same |
 | Row after `Reset`: P(1) = p_x + p_y after a reset to `|0⟩` | analytic | same |
 | Inactive table (empty or all-zero), with and without an active `NoiseModel`: counts bit-identical to no table, same seed | round trip (additional) | same |
 | Seeded table run is equal at 1 and 4 threads, 256 shots, each thread count in its own subprocess (`QARP_NUM_THREADS` is read once per process) | property (additional) | same |
 | `batch_run` with `[t]` and with one table per set: per-set P(1) analytic; a wrong length is a `ValueError` | analytic | same |
-| Validation, each a `ValueError` naming the row.  At build: equal two-qubit qubits, negative or NaN probability, row sum > 1.  At `run`, for non-zero and all-zero rows alike: command index out of range, qubit out of range, row after `Measure` or a branch marker | spec | same |
-| C++: CSR order, `after(i)` in insertion order, all-zero rows dropped, `active()`, `operator+` row order | spec | `src/qarpx/tests/test_pauli_channel_table.cpp` |
-| `SamplingResult(...)` fields read back.  `ValueError` for: `n_shots < 1`, `n_qubits > 64`, a sum mismatch, a negative or oversize count, a negative key, a key with bits at or above `n_qubits`, a ragged `cbit_history`, a non-empty `cbit_history` with `n_cbits = 0`.  A constructed result fed to `Sampler.run` gives the distribution of its counts | analytic: counts / n_shots | `tests/test_engines/test_extension_contract.py` |
+| Validation, each a `ValueError` naming the row.  At build: equal two-qubit qubits, negative or NaN probability, row sum > 1, a negative index.  At `run`, for non-zero and all-zero rows alike: command index out of range, qubit out of range, row after `Measure` or a branch marker.  A float index array is a `TypeError` | spec | same |
+| C++: CSR order, `after(i)` in insertion order and without all-zero rows, `size()` counting all-zero rows, `active()`, `operator+` row order | spec | `src/qarpx/tests/test_pauli_channel_table.cpp` |
+| `SamplingResult(...)` fields read back.  `ValueError` for: `n_shots < 1`, `n_qubits > 64`, a sum mismatch, a negative or oversize count, a negative key, a key with bits at or above `n_qubits`, a ragged `cbit_history`, a non-empty `cbit_history` with `n_cbits = 0`.  `np.int64` keys and counts, and a `numpy` boolean `cbit_history`, are accepted.  A constructed result fed to `Sampler.run` gives the distribution of its counts | analytic: counts / n_shots | `tests/test_engines/test_extension_contract.py` |
 | A minimal engine defined in the test module (outside `qarp`, with an `EXACT` path that builds `ExactResult` from `QarpSimulator.statevector`) runs `Sampler`, `PauliAveraging`, `batch_run` and parameter-shift `run_gradient` against analytic values, and `VQE` with an explicit `PauliAveraging` at `n_shots=EXACT` on H₂ | analytic values; FCI energy from `scipy.sparse.linalg.eigsh` at 1e-6 | same |
-| `Engine.__init__`: `n_shots = 0`, `-1`, `1.5` and `True` rejected; `np.int64(100)` and `EXACT` accepted | spec | same |
+| `Engine.__init__`: `n_shots = 0` and `-1` raise `ValueError`; `1.5` and `True` raise `TypeError`; `np.int64(100)` and `EXACT` are accepted | spec | same |
 | Hook-signature table: each hook named in §20 exists with the pinned signature | the §20 table (spec) | same |
-| `supported_consumes = {COUNTS}`: a `StateVector` primitive raises `CapabilityError` at `build`; the in-tree engines' behaviour is unchanged | spec | `tests/test_engines/test_capability_validation.py` |
+| The `{COUNTS}` default: a `StateVector` primitive raises `CapabilityError` at `build`, naming `supported_consumes`; `QarpEngine`, `CudaqEngine` and `_StubEngine` declare both members, and the in-tree behaviour is unchanged | spec | `tests/test_engines/test_capability_validation.py` |
 | An engine with `provides_amplitudes = False` and no `noise_model` attribute rejects `PauliShadow`, and the message does not mention `noise_model` | spec | same |
-| `QITE` runs on a non-`QarpEngine` engine whose host simulator is a `QarpSimulator`, and its per-step energies track the exact imaginary-time trajectory at 3e-3; it rejects an engine with no host simulator, naming the capability | scipy `expm` trajectory (`_exact_ite` in `test_qite.py`) | `tests/test_algorithms/test_composite/test_qite.py` |
-| `check_engine` passes on noiseless `QarpEngine`, on noisy `QarpEngine` with `noiseless=False`, and on `CudaqEngine` where the build has CUDA-Q | the analytic values of group 6: LSB `X`, P(1) = ½, sin²(θ/2), cos θ + sin θ, −sin θ | `tests/test_testing/test_engine_checks.py` |
-| `check_engine` fails on each deliberately broken engine, and the message names both the check and the §20 clause.  The broken engines: MSB bit order, a fixed internal seed, one seed for every circuit, reversed result order, a skipped consumes guard, a wrong `batch_run` shape, a doubled `Ry` angle, a `_primitives` reset after construction | each break violates an analytic value or a stated rule | same |
+| `QITE` runs on a non-`QarpEngine` engine that sets `supports_initial_state` and whose host simulator is a `QarpSimulator`, and its per-step energies track the exact imaginary-time trajectory at 3e-3; it rejects, with `CapabilityError` at construction naming the capability, an engine without `supports_initial_state` (`CudaqEngine` where available, and a stub whose host simulator lacks `initial_state=`) and one with no host simulator | scipy `expm` trajectory (`_exact_ite` in `test_qite.py`) | `tests/test_algorithms/test_composite/test_qite.py` |
+| `check_engine` passes on noiseless `QarpEngine`, on noisy `QarpEngine` with `noiseless=False`, and on `CudaqEngine` where the build has CUDA-Q | the analytic values of group 6: LSB `X`, P(1) = ½, sin²(θ/2), cos θ + 2 sin θ, −sin θ, the EXACT `X` outcome, cos(θ/2) | `tests/test_testing/test_engine_checks.py` |
+| `check_engine` fails on each deliberately broken engine, and the message names both the check and the §20 clause.  The broken engines: MSB bit order; a fixed internal seed; one seed for every circuit; reversed result order; a skipped consumes guard (`provides_amplitudes = True`, `supported_consumes = {COUNTS}`, `_validate_primitive` overridden to skip it); a wrong `batch_run` shape; a doubled `Ry` angle; an `__init__` that sets its own state and then calls `Engine.__init__()` without the seed, so `_seed` is lost.  One broken engine also runs under `python -O` in a subprocess and still fails | each break violates an analytic value or a stated rule | same |
 | `check_resource_modeler` passes on `CountRzModeler`; fails on one that rewrites `n_gates`, one that misses the `Custom` opacity rule and one with an empty name | §19 rules | `tests/test_testing/test_modeler_checks.py` |
-| Template: its own tests pass.  They are `check_engine` twice, plus the crosstalk test: `H(0) · CX(1,2) · H(0)` gives P(qubit 0 = 1) = p | analytic (H Z H = X) | `templates/extension/tests/test_engine.py`, run by `tests/test_templates/test_extension_template.py` |
+| Template: its own tests pass.  They are `check_engine` twice, plus the crosstalk test: `H(0) · CX(1,2) · H(0)` gives P(qubit 0 = 1) = p at 20,000 shots within 5√(p(1 − p)/n) | analytic (H Z H = X) | `templates/extension/tests/test_engine.py`, run by `tests/test_templates/test_extension_template.py` |
 | Template pin, parsed from its `pyproject.toml`: same `X.Y` as `qarp.__version__`, and at least `CONTRACT_FLOOR` | spec | `tests/test_templates/test_extension_template.py` |
 | `import qarp` leaves `qarp.testing` out of `sys.modules`; `import qarp.testing` loads no deferred module | §15 | `tests/test_import_time.py` |
 | `qarp.testing` is declared and justified as a namespace, and its public names equal `__all__` | §15 | `tests/test_conventions_exports.py` (unchanged; it parametrizes over packages) |
@@ -614,7 +654,8 @@ says otherwise.
 ### Phase 2 — Engine contract
 
 - [ ] `Engine.__init__` with validation; `QarpEngine` and `CudaqEngine` call it.
-- [ ] `supported_consumes` and its guard; the noiseless guard and its message.
+- [ ] `supported_consumes` (default `{COUNTS}`; `QarpEngine`, `CudaqEngine` and
+      `_StubEngine` declare both) and its guard; the noiseless guard and its message.
 - [ ] `QITE` capability check.
 - [ ] Hook docstrings on `Engine` (the §20 table, reserved names, internal hooks
       marked).
