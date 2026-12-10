@@ -155,3 +155,4 @@ something else, parked until they are picked up.
 | [`sampling_distribution_utilities_plan.md`](sampling_distribution_utilities_plan.md) | Analysis utilities and shot metadata on `SamplingDistribution` |
 | [`structured_execution_plan.md`](structured_execution_plan.md) | Execute block structure (permutations, dense kernels, controlled powers) as typed kernels |
 | [`symbols_always_tuple_plan.md`](symbols_always_tuple_plan.md) | `.symbols` is a tuple on every block that has a registry and a `RuntimeError` before |
+| [`toolkits_layer_plan.md`](toolkits_layer_plan.md) | `qarp.toolkits`: one layer for domain toolkits, which core never imports |
