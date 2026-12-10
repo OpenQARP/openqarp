@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "qarp-extension-template"
+version = "0.1.0"
+description = "Template for an OpenQARP extension: one engine"
+readme = "README.md"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+# The extension contract (conventions §20) is stable within a 0.x minor series.
+dependencies = ["openqarp~=0.2.1"]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--strict-markers"]

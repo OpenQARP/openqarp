@@ -7,6 +7,44 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The extension contract (conventions §20): what a package outside this
+  repository may build on, and how core treats it.  The `Engine` hooks a
+  third-party engine implements keep their underscored names and are
+  documented, with reserved attribute names and a signature test.  The guide
+  is the new *Extensions* page, and `templates/extension/` is a minimal
+  package to copy, tested in CI.  See
+  `examples/engines/mwe_extension_engine.ipynb`.
+- `qx.PauliChannelTable`: Pauli channels attached to command indices, passed
+  to `QarpSimulator.run` and `batch_run` as `pauli_channels=`.  One-qubit rows
+  carry `(p_x, p_y, p_z)`, two-qubit rows the 15 `PauliChannel2q`
+  probabilities.  A row may name a qubit the command does not touch, so
+  spectator and crosstalk errors are expressible.  An active table takes the
+  trajectory path.
+- A `qx.SamplingResult` constructor, `SamplingResult(counts, n_shots,
+  n_qubits, *, n_cbits=0, cbit_history=())`, with full validation, so an
+  engine written in Python returns the common result type.
+- `qarp.testing`: `check_engine(make_engine)` and
+  `check_resource_modeler(modeler)`, conformance checks against the
+  extension contract that raise `AssertionError` naming the failed check.
+- `Engine.supported_consumes`, the `Consumes` members an engine handles.  The
+  base default is `{COUNTS}`; `QarpEngine` and `CudaqEngine` declare
+  `{COUNTS, AMPLITUDES}`.
+- `Engine.__init__(*, seed=None, n_shots=10_000)`, which a subclass calls
+  first.
+
+### Changed
+
+- `QITE` checks capabilities instead of the engine class: it needs
+  `supports_initial_state` and a host statevector simulator, and the error
+  names the missing capability.
+- A `requires_noiseless` primitive is also rejected by an engine reporting
+  `provides_amplitudes = False`, with or without a `noise_model` attribute.
+- `QarpEngine` and `CudaqEngine` validate `n_shots`: 0 or a negative value is
+  a `ValueError`, a `bool` or a float a `TypeError`.  `np.integer` and
+  `Shots.EXACT` are accepted.
+
 ## [0.2.0] - 2026-11-13
 
 ### Added

@@ -686,6 +686,62 @@ says otherwise.
 
 ## Deviations log
 
-- (empty — deviations from the green-lit plan are declared in the PR's
-  "Deviations from plan" section and folded back here before merge; silent
-  drift is the violation)
+Found while implementing, before the green-light.  Each changes the design text above
+as stated here.
+
+- **Row layout (§3, C++ sketch).** `PauliChannelRow` holds `std::vector<uint32_t>
+  qubits` and no `arity` field: `apply_channel` takes a vector, so no shot allocates.
+- **Row lookup (§3 *Cost*).** The table keeps its rows sorted by command and exposes
+  `rows()` and `offsets(n_commands)`; it has no `after(i)`.  `run` builds the offset
+  vector once per call, after validation, and looks rows up in O(1) per command.  A
+  CSR offset array cannot be built with the table, because command indices are bounded
+  only once `run` sees the command list.
+- **`SamplingResult` (§2).** `counts` is any `Mapping`.  A zero count is dropped, since
+  bincount-style merges produce them.  A `cbit_history` bit is a `bool`, a
+  `numpy.bool_` or an integer equal to 0 or 1; a `str` or `bytes` row is a `ValueError`,
+  because read by truthiness `"01"` would become `[True, True]`.
+- **`batch_run` tables (§3).** An explicit empty `pauli_channels=[]` is a `ValueError`.
+  Every table is validated before any set runs, and the error names the set.
+- **Conditioned-command row test.** It is in C++ only: Python builds no conditioned
+  `Command`, because conditions always become branch markers.  The branch-not-taken
+  case is tested in Python.
+- **`check_engine` (§4).**
+  - It returns the skipped checks as a `tuple[str, ...]` of `"group: check"` names
+    and emits no warnings, which abort a downstream run under `-W error`.
+  - A *capabilities* group: with `supports_initial_state`, a `Sampler` with
+    `initial_state=` honours it; a host statevector simulator returns LSB amplitudes
+    and, with the flag, honours `initial_state=`.  Skipped on a routing engine.
+  - Added checks: two equal parameter sets of one `batch_run` give different counts,
+    and `batch_run(n_shots=k)` returns results with exactly `k` shots.
+  - The different-seeds check samples 4 qubits, so a 4-qubit device runs it, with a
+    TVD floor of `min(0.25, 0.25·√(16/(π·n_shots)))`, 4σ below the expected distance.
+    A fixed 0.05 failed a correct engine at 100,000 shots.
+  - A result may be wider than the block (a device register); the check reads the
+    marginal of the block's qubits.
+  - With `noiseless=False`, the noise-robust value checks still run: the most
+    frequent outcome of `X` on qubit 0, and result order across two primitives.
+- **Tests.** The minimal engine lives in `tests/minimal_engine.py`, shared by
+  `test_extension_contract.py` and the broken-engine tests.  `test_extension_contract.py`
+  runs `check_engine` on it for the analytic rows; the broken-engine tests show the kit
+  fails when it should.
+- **`CompiledCircuit`** is exported from `qarp.engines`, so an extension annotates its
+  hooks through a public path (§20 lists its fields as stable).
+- **The noiseless hint** ("inherently noisy") is also used by the amplitudes guard.
+- **§20 text.**
+  - The stable surface is every public name as §15 defines it: a package's `__all__`,
+    and, for a public module without one (`qarp.errors`, `operators.models`, …), the
+    names it defines.
+  - An extension may be domain code as well as an engine, noise model, cost model or
+    blocks.  It may import `qarpx`.  It installs under its own import name, never under
+    `qarp`, so code that moves out of the tree changes its import path, which is a
+    breaking change.
+  - Per-set seeds below the circuit seed are the engine's.
+- **Template (§5).**
+  - `_dispatch_one` and `_sweep` share one evaluation path, and both derive per-set
+    seeds with `SeedSequence`, so `run()` equals set 0 of `batch_run`.
+  - The crosstalk table is built once per compiled circuit.
+  - `tests/test_templates` also checks that the template's packaging finds its package.
+- **Example.** The notebook's engine applies a Z error after each `Rz(θ)` with
+  probability κ·|θ|/π.  The rate depends on the angle, so a `NoiseModel` cannot express
+  it.  It declares finite differences and SPSA only, because its noise depends on the
+  parameters.

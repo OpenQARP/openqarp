@@ -15,7 +15,9 @@ execution (single/multi-GPU statevector or tensor-network backends). It needs bo
 CPU-only build raises a clear, actionable error from ``CudaqEngine`` — use ``QarpEngine``
 for CPU simulation.
 
-To implement a custom engine, subclass :class:`~qarp.engines.Engine`.
+To implement a custom engine, subclass :class:`~qarp.engines.Engine` and follow the
+extension contract: the `Extensions <extensions.html>`_ page lists the hooks, and
+:func:`qarp.testing.check_engine` checks an engine against them.
 
 QarpEngine
 ---------------

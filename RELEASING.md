@@ -83,6 +83,11 @@ Branch `chore/release-X.Y.Z` off `develop` and change:
   and update the compare links at the bottom.
 * `CITATION.cff` — `version` and `date-released`.  Its only DOI is the
   concept DOI, which resolves to the latest release and needs no change.
+* `templates/extension/pyproject.toml` — the `openqarp~=X.Y.Z` pin.  A minor
+  release moves it to `X.Y.0`.  The first release carrying the extension
+  contract confirms the pin and `CONTRACT_FLOOR` in
+  `tests/test_templates/test_extension_template.py`, or raises both to its
+  version.  The test fails while the pin names another minor series.
 
 This is a trivial-tier PR into `develop` (no plan).  Merge it as usual.
 
