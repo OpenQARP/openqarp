@@ -12,13 +12,14 @@ primitives are unaffected.
 import pytest
 
 import qarpx as qx
-from qarp import SamplingDistribution
-from qarp.algorithms import Sampler, StateVector, Target
+from qarp import Consumes, SamplingDistribution
+from qarp.algorithms import PauliShadow, Sampler, StateVector, Target
 from qarp.blocks import SimpleBlock
 from qarp.devices import Device, NoiseModel, get_nearest_neighbour_architecture
-from qarp.engines import QarpEngine
+from qarp.engines import CudaqEngine, Engine, QarpEngine
 from qarp.errors import CapabilityError
 from qarp.operators import QubitOperator
+from tests.conftest import _StubEngine
 
 
 def _h():
@@ -266,3 +267,44 @@ def test_undecomposable_gate_set_rejects_with_capability_error():
     eng = QarpEngine(n_qubits=1, gate_set=qx.full_gateset_2q(), n_shots=50)
     with pytest.raises(CapabilityError, match="no decomposition"):
         eng.build([Sampler(ket=b, n_shots=50)])
+
+
+# ── Declared capabilities (conventions §20) ───────────────────────────────
+
+
+class _CountsOnlyEngine(Engine):
+    """Base defaults: ``supported_consumes`` is ``{COUNTS}``."""
+
+    def _sweep(self, *args, **kwargs):
+        raise NotImplementedError
+
+
+class _InherentlyNoisyEngine(_CountsOnlyEngine):
+    """Noise that cannot be switched off, and no ``noise_model`` attribute."""
+
+    @property
+    def provides_amplitudes(self) -> bool:
+        return False
+
+
+def test_undeclared_consumes_rejected_at_build():
+    sv = StateVector(ket=_plus_ket(), operator=_h())
+    with pytest.raises(CapabilityError, match="supported_consumes"):
+        _CountsOnlyEngine().build([sv])
+
+
+def test_in_tree_engines_declare_both_consumes():
+    both = frozenset(Consumes)
+    assert QarpEngine.supported_consumes == both
+    assert CudaqEngine.supported_consumes == both
+    assert _StubEngine.supported_consumes == both
+
+
+def test_inherently_noisy_engine_rejects_noiseless_primitive():
+    """The guard reads provides_amplitudes, not only a noise_model attribute,
+    and names no noise_model the engine does not have."""
+    shadow = PauliShadow(QubitOperator("Z0"), _plus_ket(), n_settings=20, seed=0)
+    with pytest.raises(CapabilityError, match="noiseless") as info:
+        _InherentlyNoisyEngine().build([shadow])
+    assert "noise_model" not in str(info.value)
+    assert "inherently noisy" in str(info.value)

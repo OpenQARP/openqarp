@@ -38,6 +38,7 @@ The load-bearing rules in one place; details in the linked sections.
 | **Controllable blocks are phase-exact** — a block's global phase becomes a *relative* phase under control; unitary oracles compare exact equality, not up-to-phase | §13, §18 |
 | **Rebase is total** — output holds only target-set gates + true meta; `Custom` flows through only when the target admits it | §16 |
 | **Resource vectors: `None` is unknown, never `0`**; counted and modeled fields never mix | §19 |
+| **Extensions build on a named stable surface**: `__all__`, the `Engine` hook table, the listed `qarpx` names; core never imports an extension | §20 |
 
 ## 1. Endianness
 
@@ -617,14 +618,27 @@ How circuits run.
   still shows them native.
 - **Noise triggers trajectories.** `NoiseModel` is a per-`GateType` array; any active, non-empty
   model switches the engine to the per-shot trajectory path. `enabled=False` keeps the fast path.
-  Idle channels are rejected at injection.
+  Idle channels are rejected at injection.  A `qx.PauliChannelTable` passed to
+  `QarpSimulator.run` / `batch_run` (`pauli_channels=`) adds Pauli channels per command
+  index, and an active table (one row with a non-zero probability) also takes the trajectory
+  path, with no fusion.  After command *i* is applied, the `NoiseModel` channel for its gate
+  type acts first, then the table's rows for *i* in insertion order.  Rows index the command
+  list handed to `run`, inside branch bodies too; a command skipped by a false condition or
+  an untaken branch skips its rows.  `run` rejects a row past the command list, on a qubit
+  outside the register, or after a `Measure` or a branch marker.  An inactive table gives
+  results bit-identical to no table.
 - **One result contract.** `QarpSimulator` and `CudaqSimulator` both return the
   same `SamplingResult` (`run` / `batch_run` / `statevector`); sampler keys are LSB bitstrings
   (§1).  `Sampler` (and `PostSelection.apply`) return a `qarp.SamplingDistribution`: a
   read-only mapping from LSB-first bit tuples over the measured qubits to probabilities,
   iterating in ascending order of the packed integer `Σ_i b_i·2^i`, with the aligned read-only
   arrays `outcomes` (those integers) and `probabilities` for bulk access; mid-circuit measurement adds `n_cbits` and `cbit_history` (`[n_shots][n_cbits]`,
-  end-of-shot register). An engine that does not consume `device.noise_model` must **raise**
+  end-of-shot register).  `qx.SamplingResult(counts, n_shots, n_qubits, *, n_cbits=0,
+  cbit_history=())` builds a result in Python, so an engine written in Python returns this
+  contract too.  It raises `ValueError` for `n_shots < 1`, `n_qubits` outside `0..64`, a
+  negative key or one with bits at or above `n_qubits`, a negative count or one above
+  `INT_MAX`, counts not summing to `n_shots`, and a `cbit_history` that is not `n_shots`
+  rows of `n_cbits` bits (empty when `n_cbits == 0`).  An engine that does not consume `device.noise_model` must **raise**
   `CapabilityError` at construction rather than drop it silently (F3); no engine in the tree
   does so today — `QarpEngine` consumes it, `CudaqEngine` takes no `device=`.
   `QarpSimulator.run/statevector` (only) accept an
@@ -632,7 +646,8 @@ How circuits run.
   `1e-10` — rejected, never renormalised), surfaced as `initial_state=` on
   `Sampler`/`StateVector` (seeds the ket; `CapabilityError` on other engines and routed devices).
 - **Engine / primitive names.** The primitive surfaces are `Sampler` and `PrimitiveAlgorithm`;
-  the concrete engines are `QarpEngine`, `CudaqEngine`.
+  the in-tree engines are `QarpEngine` and `CudaqEngine`.  A third-party engine follows the
+  extension contract (§20).
 - **CUDA-Q is build-gated.** Off unless `QARP_WITH_CUDAQ=ON`; CPU-only builds compile a throwing
   stub with `available()==false`. Backend + precision are chosen by the `CUDAQ_DEFAULT_SIMULATOR`
   env var (read once per process), not `cudaq::set_target`.
@@ -811,7 +826,9 @@ How circuits run.
   `src/qarp/<pkg>/__init__.py` declares `__all__`; it is the sole definition of what
   that package exports — symbols and public namespaces alike.  A name absent
   from `__all__` is private regardless of whether the `__init__` imports it, and
-  a submodule is exported only by being listed there.  Lists are sorted; a
+  a submodule is exported only by being listed there.  The one exception is the
+  engine extension hooks named in §20: underscored members of `Engine` with a
+  stability promise.  Lists are sorted; a
   symbol gated on an optional dependency is appended inside its guard.
 - **One canonical public path per symbol, enforced by privacy.** A submodule
   whose symbols its package re-exports is a duplicate — a second spelling of
@@ -852,10 +869,12 @@ How circuits run.
   `pytest --nbmake`. A standard/structural feature ships an example, and that example is expected
   to keep running — breaking one is breaking a test.
 - **Top-level trees import in one direction.**  `src/qarp/` is the library; `tests/`,
-  `benchmarks/`, `scripts/` and `examples/` consume it and never import each other.
-  The one exception is a tree that is itself the *subject under test* —
+  `benchmarks/`, `scripts/`, `examples/` and `templates/` consume it and never import
+  each other, and `qarp` never imports any of them.
+  The exceptions are trees that are themselves the *subject under test* —
   `tests/test_docs/` imports `scripts/ci/check_docs_code.py` because it tests that
-  script.  Borrowing a fixture is not that: `benchmarks/` is lint-gated but sits
+  script, and `tests/test_templates/` runs `templates/extension/` because it tests that
+  template.  Borrowing a fixture is not that: `benchmarks/` is lint-gated but sits
   outside the type and coverage gates on purpose — annotating `benchmarks/code_volume`
   would inflate the line count it exists to measure — so an import from `tests/` drags
   ungated code, and the optional competitor SDKs behind it, into the strictest gate in
@@ -1105,7 +1124,87 @@ number never moves without a migration.
   exactly countable there. Oracle tests compare against the analytic §2.3 `Rz` in exact
   operator norm (`tests/test_resources/test_synthesis.py`).
 
-## 20. References
+## 20. Extension contract
+
+An *extension* is a package outside this repository, under its own licence, that adds an
+engine, a noise model, a cost model, blocks or domain code (problem builders, encodings) on
+top of `openqarp`.  It imports `qarp` and may import `qarpx`.  It installs under its own
+import name, never under `qarp`: `qarp` is a regular package with no entry points.  Code
+that moves out of this repository therefore changes its import path, which is a breaking
+change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
+`templates/extension/` is a minimal extension to copy.
+
+- **Core never imports, tests or vendors an extension.**  `templates/extension/` is the
+  in-tree example of one, not an extension: it is a §15 consumer tree, tested by
+  `tests/test_templates/`.  An extension pins `openqarp~=X.Y.Z` (RELEASING.md
+  *Versioning*), which admits the patch releases of one minor series.
+- **The stable extension surface** is:
+  - every public name as §15 defines it: a package's `__all__`, and for a public module
+    without one (`qarp.errors`, the `operators.models` / `integrals` / `ucc` / `onv` /
+    `pyscf` modules) the names it defines;
+  - the `Engine` hook table below and the reserved names;
+  - the `CompiledCircuit` fields `commands`, `n_qubits`, `stamp`, `layout`, `program`,
+    `parametric`, `bound`, `mid_circuit` (read only; a third-party engine never sets
+    `program`);
+  - from `qarpx`: `Command` (constructor, `gate`, `qubits`, `cbits`, `params`,
+    `condition_bits`, `is_parametric`), `GateType`, `substitute_all`, `Transpiler`,
+    `GateSet` and the named gate sets, `route`, `compile_for_device`,
+    `reindex_sampling_result`, `SamplingResult` and its constructor,
+    `QarpSimulator.run` / `batch_run` / `statevector`, `PauliChannelTable`, `NoiseModel`,
+    `Device`.
+- **The engine hooks.**  The underscored names are kept and documented here; renaming them
+  is not part of the contract.
+
+  | Hook | Kind | Default | Contract |
+  |---|---|---|---|
+  | `Engine.__init__(*, seed=None, n_shots=10_000)` | call it first | sets `_seed`, `_n_shots`, `_primitives = []` | A subclass calls it before setting its own state.  `n_shots` is a positive `int` / `np.integer` or `Shots.EXACT`; 0 or a negative integer is a `ValueError`, a `bool`, a float or another type a `TypeError`. |
+  | `_compile_one(flat, block_n_qubits)` | required | raises | Returns `(commands, sim_n_qubits, layout)`; `layout` is `None` unless routing permuted the register. |
+  | `_compile_stamp()` | override when compile reads settings | `(type(self),)` | Every setting `_compile_one` reads; `build(rebuild=False)` reuses circuits under an equal stamp. |
+  | `_dispatch_one(prim, compiled, ordinal, params)` | required | raises | Binds `params`, returns `(result, ordinal + seed-consuming runs)`.  `COUNTS` with finite shots: simulate each circuit, circuit `k` seeded with `_circuit_seed(ordinal + k)`, and return `prim.run(results)` in `prim.sub_blocks` order.  `COUNTS` at `Shots.EXACT` (only when `provides_amplitudes`): `prim.run` on one `ExactResult` per circuit, consuming no seed.  `AMPLITUDES` (only when declared): `prim.run_from_amplitudes(substituted_streams, simulator=sim)`.  A routing engine maps sampled results back with `qx.reindex_sampling_result` and rejects `initial_state` on a routed circuit. |
+  | `_sweep(prims, compiled_per_prim, param_sets, shots_override)` | required (abstract) | — | `results[set][prim]`, each set evaluated as `_dispatch_one` does.  Never calls `build()`; the gradient path passes rewritten copies of `compiled`. |
+  | `_post_compile_check(prim, compiled, layout)` | optional | no-op | Rejects a compiled circuit with `CapabilityError`. |
+  | `_pre_run()` | optional | no-op | Per-call state sync before dispatch. |
+  | `_pre_dispatch_check(prim)` | optional | no-op | Per-call rejection before dispatch. |
+  | `_routed()` | override if the engine routes | `False` | `True` when a `layout` can be a non-identity map. |
+  | `_host_statevector_simulator(n_qubits)` | optional | `None` | An object whose `statevector(commands, n_qubits)` returns LSB amplitudes of the uncompiled stream in logical order; it also takes `initial_state=` when the engine sets `supports_initial_state`. |
+  | `provides_amplitudes` | property | `True` | `False` for an engine whose noise cannot be switched off.  While true, the engine serves `n_shots=EXACT`. |
+  | `supported_consumes` | class attribute | `frozenset({COUNTS})` | The `Consumes` members the engine handles. |
+  | `supports_initial_state` | class attribute | `False` | Primitives carrying `initial_state` (§14). |
+  | `gradient_methods` | class attribute | `frozenset()` | Registry names.  Parameter shift, finite differences and SPSA run through `_sweep`; adjoint also needs `_adjoint_gradients` and amplitudes.  `"default"` resolves to `"adjoint"` when eligible, else to `"parameter-shift"`, which must then be declared. |
+  | `resource_modeler()` | optional | `None` | §19. |
+  | `_circuit_seed(ordinal)` | call, do not override | prime stride (§14) | The per-circuit seed. |
+  | `_resolve_shots(prim, override=None)` | call, do not override | — | `override` > `prim.n_shots` > engine default; may return `Shots.EXACT`. |
+  | `_reject_true_mcm(commands, *, primitive_name, reason)` | call, do not override | — | The shared `CapabilityError` for mid-circuit operations. |
+
+  The base and the gradient path write `_shift_plans`, `_build_generation` and
+  `_gradient_rng_state` on the engine; a subclass does not define them.  Every other
+  underscored member of `Engine` is internal and may change in a patch release.
+- **Changing a hook's signature or meaning is breaking** (a `0.x` minor).  It is listed in
+  `CHANGELOG.md` under *Changed*, prefixed "Extension contract:", and the signature test in
+  `tests/test_engines/test_extension_contract.py` fails until its pinned table is edited.
+- **Core dispatches on declared capabilities, never on an engine's class.**  The
+  capabilities are `supports_initial_state`, `provides_amplitudes`, `supported_consumes`,
+  `gradient_methods`, `_routed()`, `_host_statevector_simulator` and `resource_modeler()`.
+  `_resident_simulator` stays internal, and its base raises `CapabilityError`.
+- **An engine handles only the `Consumes` members it declares.**  `_validate_primitive`
+  rejects any other with `CapabilityError`, and a new member is opt-in.
+- **An engine whose noise cannot be switched off reports `provides_amplitudes = False`.**
+  `requires_noiseless` primitives are then rejected whether or not the engine has a
+  `noise_model`.
+- **Noise attached to compiled commands requires a compile that does not optimise across
+  them.**  An optimiser would cancel gates across the noise sites.
+- **Parameter shift assumes the noise does not depend on the shifted parameters.**  An engine
+  whose noise does declares only finite differences and SPSA.
+- **Core adds generic hooks only.**  An extension's model lives in the extension.
+- **Circuit `k` of a call is seeded with `_circuit_seed(ordinal + k)`.**  Seeds below that,
+  such as the per-set seeds of a sweep, are the engine's: derive sub-streams with
+  `numpy.random.SeedSequence`, not `seed + k`, because a trajectory run seeds shot *s* with
+  `seed + s`.
+- **`qarp.testing` checks the contract.**  `check_engine(make_engine)` and
+  `check_resource_modeler(modeler)` raise `AssertionError` naming the check and the clause
+  of this section it enforces.
+
+## 21. References
 
 - `src/qarpx/include/qarpx/core/gates.h` — authoritative `GateType` enum and metadata helpers.
 - `src/qarpx/src/transpiler/fusion.cpp` — single-qubit analytic 2×2 matrices.

@@ -4,8 +4,8 @@ Ground rules for AI assistants (and a two-minute refresher for humans).
 The authoritative conventions document is
 `docs/contracts/qarp_conventions.md` — **when code and that
 doc disagree, the doc wins**. Read §13 (blocks), §14 (engines/devices),
-§15 (repo), §17 (symbols), §18 (test oracles), §19 (resources) before
-touching those areas.
+§15 (repo), §17 (symbols), §18 (test oracles), §19 (resources), §20
+(extension contract) before touching those areas.
 
 ## Contribution workflow (plan-first)
 
@@ -61,7 +61,8 @@ touching those areas.
   dies at `import qarp` with `UnsupportedOperation`.
 - Lint + format, blocking in CI and pre-commit (config in `[tool.ruff]`):
   `ruff check --fix . && ruff format .`
-- Types: `mypy src/qarp/ tests/ --disable-error-code=import-untyped`.  mypy reads
+- Types: `mypy src/qarp/ tests/ templates/extension/src templates/extension/tests
+  --disable-error-code=import-untyped`.  mypy reads
   `qarpx` from the committed stub, `src/qarpx/python/qarpx.pyi`.  After a
   binding change, regenerate it with `python scripts/generate_stubs.py` under
   Python 3.12 and commit it with the change; `tests/test_stubs.py` fails on a

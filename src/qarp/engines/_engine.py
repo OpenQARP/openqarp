@@ -208,6 +208,18 @@ def _coerce_params(params: Mapping) -> dict[str, float]:
     return {str(k): float(v) for k, v in params.items()}
 
 
+def _checked_n_shots(n_shots: Union[int, Shots]) -> Union[int, Shots]:
+    """``n_shots`` as an engine default: a positive integer or ``Shots.EXACT``."""
+    if n_shots is Shots.EXACT:
+        return n_shots
+    # bool is an int subclass, and a float would truncate in the simulator.
+    if isinstance(n_shots, bool) or not isinstance(n_shots, (int, np.integer)):
+        raise TypeError(f"n_shots must be a positive integer or qarp.EXACT, got {n_shots!r}")
+    if n_shots < 1:
+        raise ValueError(f"n_shots must be a positive integer or qarp.EXACT, got {n_shots}")
+    return int(n_shots)
+
+
 class Engine(ABC):
     """Common surface implemented by all concrete engines.
 
@@ -215,25 +227,64 @@ class Engine(ABC):
     primitive's circuits once on ``build()``, then dispatch one or many
     parameter sets through ``run()`` / ``batch_run()`` keeping the per-shot
     loop in C++ (no Python round-trip per shot).
+
+    **Extension hooks** (conventions §20).  ``build`` / ``run`` /
+    ``batch_run`` / ``run_gradient`` are template methods; an engine supplies
+    these hooks instead of overriding them.  They are the one exception to
+    "the public surface is ``__all__``" (§15): their names and meanings are
+    stable, and changing one is a breaking change.
+
+    * ``__init__(*, seed=None, n_shots=10_000)`` — a subclass calls it first.
+    * ``_compile_one(flat, block_n_qubits)`` (required) — returns
+      ``(commands, sim_n_qubits, layout)``; ``layout`` is None unless routing
+      permuted the register.
+    * ``_compile_stamp()`` — every setting ``_compile_one`` reads.
+    * ``_dispatch_one(prim, compiled, ordinal, params)`` (required) — binds
+      ``params`` and returns ``(result, ordinal + seed-consuming runs)``:
+      COUNTS with finite shots → ``prim.run`` over one sampled result per
+      circuit, circuit ``k`` seeded with ``_circuit_seed(ordinal + k)``;
+      COUNTS at ``Shots.EXACT`` → ``prim.run`` over ``ExactResult``s, no
+      seed; AMPLITUDES → ``prim.run_from_amplitudes(streams, simulator=sim)``.
+      A routing engine reindexes sampled results to logical order.
+    * ``_sweep(prims, compiled_per_prim, param_sets, shots_override)``
+      (required) — ``results[set][prim]``, each set as ``_dispatch_one``.
+    * ``_post_compile_check``, ``_pre_run``, ``_pre_dispatch_check``,
+      ``_routed``, ``_host_statevector_simulator`` — optional, see each.
+    * Capabilities: ``provides_amplitudes``, ``supported_consumes``,
+      ``supports_initial_state``, ``gradient_methods``,
+      ``resource_modeler()``.
+    * Called, never overridden: ``_circuit_seed``, ``_resolve_shots``,
+      ``_reject_true_mcm``.  ``CompiledCircuit`` fields are read-only to an
+      engine, and a third-party engine never sets ``program``.
+
+    Reserved: a subclass never defines ``_shift_plans``,
+    ``_build_generation`` or ``_gradient_rng_state``.  Every other
+    underscore member is internal and may change in a patch release.
     """
 
+    # The ``Consumes`` members this engine evaluates; a new member is opt-in.
+    supported_consumes: frozenset[Consumes] = frozenset({Consumes.COUNTS})
+
     # True iff the engine's simulator accepts caller-supplied initial-state
-    # amplitudes (primitive ``initial_state=``); QarpEngine only.
+    # amplitudes (primitive ``initial_state=``), and its host statevector
+    # simulator takes ``initial_state=``.
     supports_initial_state: bool = False
 
-    # Populated by every concrete __init__; annotated here so the template
-    # methods below type-check against the shared state they orchestrate.
     _seed: Optional[int]
     _primitives: list[Runnable]
-
-    # ``build()`` / ``run()`` / ``batch_run()`` / ``run_gradient()`` are
-    # template methods defined below; engines implement the ``_compile_one``
-    # / ``_dispatch_one`` / ``_sweep`` (+ optional check) hooks instead of
-    # overriding them.
 
     # Gradient methods this engine can run, by registry name (see
     # ``_gradients.GRADIENT_METHODS``).  Empty on the base: a subclass opts in.
     gradient_methods: frozenset[str] = frozenset()
+
+    def __init__(self, *, seed: Optional[int] = None, n_shots: Union[int, Shots] = 10_000) -> None:
+        """Shared engine state.  ``n_shots`` is the default for a primitive
+        with ``n_shots=None``: a positive integer (``ValueError`` otherwise;
+        ``TypeError`` for a ``bool``, a float or another type) or
+        ``qarp.EXACT``."""
+        self._n_shots = _checked_n_shots(n_shots)
+        self._seed = seed
+        self._primitives = []
 
     def batch_run(
         self,
@@ -348,15 +399,15 @@ class Engine(ABC):
             self._gradient_rng_state = rng
         return rng
 
-    # Engine-default shot count; set by every concrete engine's __init__.
-    # ``Shots.EXACT`` makes exact readout the engine-wide default.
+    # Engine-default shot count; ``Shots.EXACT`` makes exact readout the
+    # engine-wide default.
     _n_shots: Union[int, Shots]
 
-    # Whether this engine can hand exact simulator amplitudes to a primitive.
-    # Overridden per engine: dynamic property on QarpEngine (noise-dependent);
-    # an engine whose noise cannot be switched off returns False statically.
     @property
     def provides_amplitudes(self) -> bool:
+        """Whether this engine can hand exact amplitudes to a primitive, and so
+        serve ``n_shots=qarp.EXACT``.  False for an engine whose noise cannot
+        be switched off; dynamic on ``QarpEngine``."""
         return True
 
     def resource_modeler(self) -> "Optional[ResourceModeler]":
@@ -395,17 +446,15 @@ class Engine(ABC):
 
     # ── Template lifecycle: build / run / batch head ────────────────────
     #
-    # The compile→validate→dispatch loop lives HERE, once.
-    # Engines supply narrow hooks: ``_compile_one`` (transpile/route one flat
-    # stream), ``_compile_stamp`` (the settings it read),
-    # ``_post_compile_check`` (engine-specific compiled-circuit rejects),
-    # ``_pre_run`` (state sync), ``_pre_dispatch_check`` (per-call rejects)
-    # and ``_dispatch_one`` (bind and simulate one primitive's circuits).
+    # The compile→validate→dispatch loop lives here, once; engines supply the
+    # extension hooks listed in the class docstring.
 
     def _compile_one(self, flat, block_n_qubits: int):
-        """Return ``(compiled_commands, sim_n_qubits, layout)`` for one stream;
-        ``layout`` is None when no routing permuted the register, else an
-        engine-owned record the base class only threads through."""
+        """Extension hook (required).  Return ``(compiled_commands,
+        sim_n_qubits, layout)`` for one stream; ``layout`` is None when no
+        routing permuted the register, else an engine-owned record the base
+        class only threads through.  An engine attaching noise to compiled
+        commands does not optimise across them."""
         raise NotImplementedError
 
     def _compile_stamp(self) -> tuple:
@@ -428,15 +477,17 @@ class Engine(ABC):
         return False
 
     def _resident_simulator(self, n_qubits: int):
-        """Return a simulator capable of resident population evolution."""
+        """Internal: a simulator capable of resident population evolution."""
         raise CapabilityError("This engine does not provide resident population evolution")
 
     def _host_statevector_simulator(self, n_qubits: int):
         """The live simulator an algorithm-level statevector fast path reads
-        ``statevector(commands, n_qubits)`` from, or None when this engine
-        has no host statevector API.  An engine that caps the device→host
-        transfer overrides this and raises ``CapabilityError`` above its cap
-        (``CudaqEngine``); the composite gate never probes ``_sim`` itself.
+        ``statevector(commands, n_qubits)`` from — uncompiled native stream
+        in, LSB amplitudes in logical order out — or None when this engine
+        has no host statevector API.  With ``supports_initial_state`` set,
+        that ``statevector`` also takes ``initial_state=``.  An engine that
+        caps the device→host transfer raises ``CapabilityError`` above its
+        cap (``CudaqEngine``); the composite gate never probes ``_sim``.
         """
         return None
 
@@ -463,7 +514,9 @@ class Engine(ABC):
         ordinal: int,
         params: Mapping[str, float],
     ):
-        """Simulate one primitive's compiled circuits with ``params`` bound.
+        """Extension hook (required).  Simulate one primitive's compiled
+        circuits with ``params`` bound, by the three branches of the class
+        docstring.
 
         Returns ``(result, ordinal)`` — ``ordinal`` advanced by the number of
         seed-consuming circuit executions (see ``_circuit_seed``).
@@ -670,24 +723,27 @@ class Engine(ABC):
         nothing.  The C++ ``run()``-time guards (``any_needs_trajectory`` /
         ``noise_active``) stay as a backstop.
         """
+        if prim.consumes not in self.supported_consumes:
+            supported = ", ".join(sorted(c.name for c in self.supported_consumes))
+            raise CapabilityError(
+                f"{type(prim).__name__} consumes {prim.consumes.name}, outside "
+                f"{type(self).__name__}.supported_consumes {{{supported}}}."
+            )
         if prim.supported_targets and prim.target not in prim.supported_targets:
             supported = ", ".join(sorted(t.name for t in prim.supported_targets))
             raise CapabilityError(
                 f"{type(prim).__name__} built with target {prim.target.name}, "
                 f"outside its supported_targets {{{supported}}}."
             )
-        if getattr(prim, "requires_noiseless", False):
-            # A present noise model without an ``enabled`` flag counts as
-            # active — such an engine is inherently noisy.
-            nm = getattr(self, "noise_model", None)
-            if nm is not None and getattr(nm, "enabled", True):
-                raise CapabilityError(
-                    f"{type(prim).__name__} requires a noiseless engine: its estimator "
-                    "applies an ideal-measurement inverse channel, so a noisy campaign "
-                    "would be silently biased.  Disable the noise model "
-                    "(engine.noise_model.enabled = False) or use a noiseless engine.  "
-                    "(A calibrated inverse for noisy shadows is future work — RobustShadow.)"
-                )
+        if getattr(prim, "requires_noiseless", False) and (
+            self._noise_model_active() or not self.provides_amplitudes
+        ):
+            raise CapabilityError(
+                f"{type(prim).__name__} requires a noiseless engine: its estimator "
+                "applies an ideal-measurement inverse channel, so a noisy campaign "
+                f"would be silently biased.  Use a noiseless engine{self._noise_hint()}.  "
+                "(A calibrated inverse for noisy shadows is future work — RobustShadow.)"
+            )
         if (
             prim.consumes is Consumes.COUNTS
             and self._resolve_shots(prim, shots_override) is Shots.EXACT
@@ -703,8 +759,7 @@ class Engine(ABC):
                 "(consumes=AMPLITUDES or n_shots=qarp.EXACT), which "
                 f"{type(self).__name__} cannot provide: amplitudes are undefined "
                 "under noise (each shot is one trajectory of a mixed state).  "
-                "Use a sampling primitive with finite shots, or disable the "
-                "noise model (engine.noise_model.enabled = False)."
+                f"Use a sampling primitive with finite shots{self._noise_hint()}."
             )
         if prim.initial_state is not None and not getattr(prim, "accepts_initial_state", False):
             raise CapabilityError(
@@ -720,6 +775,18 @@ class Engine(ABC):
                 "injection is a QarpSimulator capability (QarpEngine only).  "
                 "Encode the state as gates instead (SynthesizedStateBlock)."
             )
+
+    def _noise_model_active(self) -> bool:
+        # A present noise model without an ``enabled`` flag counts as active.
+        nm = getattr(self, "noise_model", None)
+        return nm is not None and getattr(nm, "enabled", True)
+
+    def _noise_hint(self) -> str:
+        """The remedy clause of a noise rejection: name ``engine.noise_model``
+        only when the engine has an active one to disable."""
+        if self._noise_model_active():
+            return ", or disable the noise model (engine.noise_model.enabled = False)"
+        return f"; {type(self).__name__} is inherently noisy (provides_amplitudes is False)"
 
     def _validate_flat_commands(
         self, prim: Runnable, flat_commands: list, shots_override=None

@@ -13,6 +13,7 @@ import qarpx as qx
 from qarp.algorithms import QITE
 from qarp.algorithms._composite.qite import full_pauli_pool, qite_linear_system
 from qarp.blocks import ComputationalBasisStateBlock, SimpleBlock
+from qarp.engines import Engine
 from qarp.operators.models import transverse_field_ising
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -281,13 +282,75 @@ def test_engine_with_noise_model_rejected():
         QITE(H, ComputationalBasisStateBlock([0, 0]), dtau=0.1, n_steps=5, engine=engine)
 
 
-def test_non_qarp_engine_rejected():
+class _HostEngine(Engine):
+    """A non-``QarpEngine`` engine that only lends QITE its host simulator."""
+
+    supports_initial_state = True
+
+    def __init__(self, sim) -> None:
+        super().__init__()
+        self._sim = sim
+
+    def _host_statevector_simulator(self, n_qubits: int):
+        return self._sim
+
+    def _sweep(self, *args, **kwargs):
+        raise NotImplementedError
+
+
+def test_capability_engine_tracks_exact_trajectory():
+    """QITE dispatches on supports_initial_state, not on the engine's class."""
+    n, dtau, n_steps = 2, 0.01, 25
+    H = transverse_field_ising((2,), j=1.0, h_x=0.9)
+    psi0 = _sv(ComputationalBasisStateBlock([0, 0]), n)
+    exact, _ = _exact_ite(H.sparse_matrix(n).toarray(), psi0, dtau, n_steps)
+    engine = _HostEngine(qx.QarpSimulator())
+    qite = QITE(H, ComputationalBasisStateBlock([0, 0]), dtau=dtau, n_steps=n_steps, engine=engine)
+    qite.run()
+    assert np.allclose(qite.energy_history, exact, atol=3e-3)
+
+
+def test_engine_without_initial_state_rejected():
     from qarp.errors import CapabilityError
     from tests.conftest import _StubEngine
 
     H = transverse_field_ising((2,), j=1.0, h_x=1.0)
-    with pytest.raises(CapabilityError):
+    with pytest.raises(CapabilityError, match="supports_initial_state"):
         QITE(H, ComputationalBasisStateBlock([0, 0]), dtau=0.1, n_steps=5, engine=_StubEngine())
+
+
+def test_host_simulator_without_initial_state_rejected():
+    """A host statevector lacking initial_state= is what the flag guards."""
+    from qarp.errors import CapabilityError
+
+    class _NoSeed(_HostEngine):
+        supports_initial_state = False
+
+    H = transverse_field_ising((2,), j=1.0, h_x=1.0)
+    engine = _NoSeed(qx.QarpSimulator())
+    with pytest.raises(CapabilityError, match="supports_initial_state"):
+        QITE(H, ComputationalBasisStateBlock([0, 0]), dtau=0.1, n_steps=5, engine=engine)
+
+
+def test_cudaq_engine_rejected():
+    from qarp.engines import CudaqEngine
+    from qarp.errors import CapabilityError
+
+    try:
+        engine = CudaqEngine(target="qpp")
+    except CapabilityError:
+        pytest.skip("qarpx built without CUDA-Q")
+    H = transverse_field_ising((2,), j=1.0, h_x=1.0)
+    with pytest.raises(CapabilityError, match="supports_initial_state"):
+        QITE(H, ComputationalBasisStateBlock([0, 0]), dtau=0.1, n_steps=5, engine=engine)
+
+
+def test_engine_without_host_simulator_rejected():
+    from qarp.errors import CapabilityError
+
+    H = transverse_field_ising((2,), j=1.0, h_x=1.0)
+    with pytest.raises(CapabilityError, match="host statevector"):
+        QITE(H, ComputationalBasisStateBlock([0, 0]), dtau=0.1, n_steps=5, engine=_HostEngine(None))
 
 
 def test_routed_device_rejected():
