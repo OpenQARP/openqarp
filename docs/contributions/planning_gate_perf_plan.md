@@ -121,7 +121,8 @@ for kernel, Aer is 1.3–1.5x faster without obstacles.  The split of qarp's ste
 
 `_Planner.walk` today tries, for a node with no declaration and no declaring descendant:
 the span's table, then a dense kernel, then its children.  New order for a node whose
-children can be read (`_children` is not None):
+children can be read (`_children` is not None) and whose span is wider than `K_DERIVE`
+(10 qubits):
 
 1. **Trial.**  Plan the children into a scratch kernel list, through the same
    `_walk_entries` and `_emit` (so adjacent `Gates` still merge).  A kernel is
@@ -137,7 +138,10 @@ children can be read (`_children` is not None):
 4. **Otherwise** try `_dense`; failing that, re-walk the children for real (no trial),
    exactly as today's last branch.
 
-A leaf, or a node whose children cannot be read, keeps today's order.  Tables are cached
+A leaf, a node whose children cannot be read, and a span of at most `K_DERIVE` qubits keep
+today's order.  The width gate is the stopping rule.  A narrow span is derived directly,
+which is cheap, so inside a kept trial the children derive their own tables instead of
+descending again.  Tables are cached
 by local digest, `None` included, so a span tried during a failed trial is never derived
 twice.  `DERIVE_HEADROOM_LOG2` stays 3.
 
@@ -146,13 +150,33 @@ bounds sum to at most the parent's, so a node costs at most about twice today's 
 case.  A span whose parts are not permutations while the whole is (`QFT · phases ·
 QFT†`) aborts its trial at the first part and derives at its own level as today.
 
+Measured with a prototype of this order on seven MS cases (no declarations; build = plan +
+`Plan.program()`; states bit-identical to today's):
+
+| case | today | Phase 1 | comparator declared |
+|---|---|---|---|
+| 16x16, one bounce-back cuboid | 0.708 s | 0.061 s | 0.080 s |
+| 32x32, one bounce-back cuboid | 4.32 s | 0.093 s | 0.117 s |
+| 16x16, one / two specular cuboids | 0.939 / 1.88 s | 0.036 / 0.061 s | 0.045 / 0.085 s |
+| 16x16, bounce-back and specular | 1.68 s | 0.088 s | 0.117 s |
+| 32x32, one specular cuboid | 17.1 s | 0.072 s | 0.100 s |
+| 3D 8x8x4, one cuboid | 3.07 s | 0.261 s | 0.386 s |
+
+Every wall descends exactly one level, and kernel counts and later steps are today's.
+
+Rejected: the trial without the width gate.  It recurses below the walls, through the
+comparators, down to the QFT adders, where it aborts.  The program fragments to 115–483
+kernels and later steps get 5–75x slower (3D: 1.40 → 103 ms).  Phase 2 restores the
+kernels, but composing the fragments costs 0.09–0.14 s in 2D and 0.62 s in 3D.  Gating on
+the span's work estimate instead of its width was not tested.
+
 Rejected: lowering `DERIVE_HEADROOM_LOG2` to 2.  It is a one-line change, but it leaves
 the 16x16 walls on the wide derivation and keys a structural choice to one workload's
 sizes.
 
-§14 edit: in "Per node the planner tries, in order: …", insert "its children, when every
-kernel they plan to is a permutation or classical gates" before "the span's permutation
-table".
+§14 edit: in "Per node the planner tries, in order: …", insert "for a span wider than
+10 qubits, its children, when every kernel they plan to is a permutation or classical
+gates" before "the span's permutation table".
 
 ### Phase 2 — classical glue joins the permutation that covers it
 
@@ -345,6 +369,7 @@ work-counter out-parameter that only the C++ test sets.
 |---|---|---|
 | `A · F · A` with `A` a QFT constant-adder comparator and `F` a controlled flip: the state equals the dense unitary's; the planner derives only the children (spy on `qx._permutation_table`: no call over the wide span's qubits) | `unitary_matrix`; images by modular arithmetic | `tests/test_engines/test_derivation_planning.py` |
 | A restricted span near the work bound (none in the suite today) derives through the planner, and its parts are tried first | `unitary_matrix`; spy | same |
+| A span of at most 10 qubits inside a kept trial derives its own table; no trial runs below it (spy on the trial) | `unitary_matrix`; spy | same |
 | `QFT · phases · QFT†` (a permutation whose parts are not) still derives at its own level; its trial aborts at the first part | `unitary_matrix`; spy | same |
 | Trial fails, wide table rejected, dense fails: the children are planned as today | gate path; kernel kinds equal today's | same |
 | A ladder child in a trial: no `ControlledPowers` matrix is built when the wide table wins (spy on `qx._local_unitary`) | spy | same |
@@ -373,8 +398,9 @@ Build = plan + `Plan.program()`; later step = `program_statevector`; measured no
 
 | | today | target |
 |---|---|---|
-| 16x16 one obstacle, build | 0.82 s | ≤ 0.12 s (Phase 1; prototype 0.087 s) |
-| 32x32 one obstacle, build | 5.0 s | ≤ 0.12 s (Phase 1; prototype 0.094 s) |
+| 16x16 one obstacle, build | 0.82 s | ≤ 0.12 s (Phase 1; prototype 0.061–0.087 s) |
+| 32x32 one obstacle, build | 5.0 s | ≤ 0.12 s (Phase 1; prototype 0.093–0.094 s) |
+| 32x32 one specular cuboid / 3D 8x8x4 one cuboid, build | 17.1 / 3.07 s | ≤ 0.1 / ≤ 0.3 s (Phase 1; prototype 0.072 / 0.261 s) |
 | 64x64 one obstacle, build | 0.30 s | unchanged (walls already descend) |
 | later steps, 16x16 / 32x32 / 64x64 | 1.3 / 4.6 / 14.8 ms | unchanged |
 | adder-declared probe, 32x32: kernels / later step / build | 205 / 50.9 ms / 0.092 s | 13 / ≤ 5 ms / ≤ 0.25 s (Phase 2; prototype 0.197 s: the composition the fences blocked) |
@@ -394,7 +420,7 @@ its thread count read back (`metadata["parallel_state_update"]`).
 
 ### Phase 1 — descend before deriving
 
-- [ ] Trial descent in `_Planner.walk`, with abort before dense and ladder matrices
+- [ ] Trial descent in `_Planner.walk` for spans wider than `K_DERIVE`, with abort before dense and ladder matrices
 - [ ] Planner tests, §14 edit
 
 ### Phase 2 — classical glue
