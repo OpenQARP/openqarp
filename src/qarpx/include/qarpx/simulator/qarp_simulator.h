@@ -2,6 +2,7 @@
 
 #include "../core/command.h"
 #include "../device/noise_model.h"
+#include "../device/pauli_channel_table.h"
 #include "dense_kernel.h"
 #include "pauli_expectation.h"
 #include "program.h"
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <optional>
 #include <random>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -78,22 +80,28 @@ public:
     /// Execute commands and sample.  `initial_state` seeds the register with
     /// caller-supplied amplitudes (LSB-indexed, length 2^n_qubits, unit norm
     /// within 1e-10 — else std::invalid_argument) instead of |0…0⟩; the input
-    /// is copied, never mutated.
+    /// is copied, never mutated.  `pauli_channels` rows fire after the
+    /// commands they index, after each command's `NoiseModel` channel; the
+    /// table is validated against `commands` (std::invalid_argument).
     [[nodiscard]] SamplingResult run(
         const std::vector<Command>& commands,
         int                          n_qubits,
         int                          n_shots,
         std::optional<uint32_t>      seed = std::nullopt,
         const std::optional<std::vector<std::complex<double>>>& initial_state
-                                          = std::nullopt) const;
+                                          = std::nullopt,
+        const PauliChannelTable*     pauli_channels = nullptr) const;
 
     /// Execute the same circuit across multiple parameter sets (C++ inner loop).
+    /// `pauli_channels` is empty, one table shared by every set, or one
+    /// table per set (std::invalid_argument otherwise).
     [[nodiscard]] std::vector<SamplingResult> batch_run(
         const std::vector<Command>&                                      commands,
         int                                                               n_qubits,
         int                                                               n_shots,
         const std::vector<std::unordered_map<std::string, double>>&      param_sets,
-        std::optional<uint32_t>                                           seed = std::nullopt) const;
+        std::optional<uint32_t>                                           seed = std::nullopt,
+        std::span<const PauliChannelTable>                                pauli_channels = {}) const;
 
     /// Execute commands and return the full statevector (2^n_qubits amplitudes).
     /// `initial_state`: same contract as `run`.

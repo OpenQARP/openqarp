@@ -990,7 +990,8 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
                                     int                          n_shots,
                                     std::optional<uint32_t>      seed,
                                     const std::optional<std::vector<std::complex<double>>>&
-                                                                 initial_state) const {
+                                                                 initial_state,
+                                    const PauliChannelTable*     pauli_channels) const {
     // NOTE: a condition reading a cbit no Measure wrote is *defined* here —
     // the register is zero-initialised, so the condition reads false and the
     // guarded body is skipped.  The simulator deliberately does not reject it:
@@ -1003,6 +1004,17 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
 
     if (initial_state)
         validate_initial_state(*initial_state, dim, "run");
+    if (pauli_channels)
+        pauli_channels->validate(commands, n_qubits);
+
+    // An inactive table leaves the run exactly as without one.  Rows index
+    // the input list, which the trajectory path walks unfused from 0.
+    const PauliChannelTable* table =
+        (pauli_channels && pauli_channels->active()) ? pauli_channels : nullptr;
+    const bool stochastic = noise_active() || table != nullptr;
+    const auto rows = table ? table->rows() : std::span<const PauliChannelRow>{};
+    const auto row_offsets = table ? table->offsets(commands.size())
+                                   : std::vector<std::size_t>{};
 
     SamplingResult result;
     result.n_qubits = n_qubits;
@@ -1014,7 +1026,7 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
     // out of each sampled outcome.  Active noise forces the per-shot
     // trajectory path below (stochastic noise can't be represented as a
     // single statevector).
-    if (!noise_active() && measurements_are_terminal(commands)) {
+    if (!stochastic && measurements_are_terminal(commands)) {
         // Inline statevector simulation: statevector() would reject recorded
         // Measure commands, but here they are provably terminal (and a no-op
         // for the state itself in apply_command).
@@ -1042,7 +1054,7 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
     // Run the unitary prefix once into shared_state; copy into a per-shot
     // buffer and run the suffix via apply_command_trajectory.  Each shot
     // gets a distinct RNG seeded from base_s + shot index for reproducibility.
-    const auto split_idx = noise_active() ? std::size_t{0}
+    const auto split_idx = stochastic ? std::size_t{0}
                                           : first_trajectory_index(commands);
     const auto fused_prefix = (split_idx > 0)
         ? fuse_for_dispatch(
@@ -1059,7 +1071,7 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
     // one channel application instead of one per source gate.  Correctness
     // first; a fusion-aware "barrier on differing noise channels" pass is a
     // separate optimisation.
-    const std::vector<Command> fused_suffix = noise_active()
+    const std::vector<Command> fused_suffix = stochastic
         ? std::vector<Command>(commands.begin() + split_idx, commands.end())
         : fuse_for_dispatch(
               std::vector<Command>(commands.begin() + split_idx, commands.end()), n_qubits);
@@ -1130,6 +1142,10 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
                     cmd, shot_buf, static_cast<uint64_t>(dim), reg, rng);
                 if (applied) {
                     apply_post_gate_noise(cmd, shot_buf,
+                                          static_cast<uint64_t>(dim), rng);
+                    if (table)
+                        for (std::size_t k = row_offsets[i]; k < row_offsets[i + 1]; ++k)
+                            apply_channel(rows[k].channel, rows[k].qubits, shot_buf,
                                           static_cast<uint64_t>(dim), rng);
                 }
                 ++i;
@@ -1251,7 +1267,24 @@ QarpSimulator::batch_run(
     int                                                           n_qubits,
     int                                                           n_shots,
     const std::vector<std::unordered_map<std::string, double>>&  param_sets,
-    std::optional<uint32_t>                                       seed) const {
+    std::optional<uint32_t>                                       seed,
+    std::span<const PauliChannelTable>                            pauli_channels) const {
+    if (pauli_channels.size() > 1 && pauli_channels.size() != param_sets.size())
+        throw std::invalid_argument(
+            "QarpSimulator::batch_run: pauli_channels holds "
+            + std::to_string(pauli_channels.size()) + " tables for "
+            + std::to_string(param_sets.size())
+            + " parameter sets; pass one table or one per set");
+    // Substitution keeps every command's gate and qubits, so each table is
+    // validated once, before any set runs.
+    for (std::size_t i = 0; i < pauli_channels.size(); ++i) {
+        try {
+            pauli_channels[i].validate(commands, n_qubits);
+        } catch (const std::invalid_argument& e) {
+            if (pauli_channels.size() == 1) throw;
+            throw std::invalid_argument("set " + std::to_string(i) + ": " + e.what());
+        }
+    }
     std::vector<SamplingResult> results;
     results.reserve(param_sets.size());
     for (size_t i = 0; i < param_sets.size(); ++i) {
@@ -1261,7 +1294,10 @@ QarpSimulator::batch_run(
         auto s = seed.has_value()
             ? std::optional<uint32_t>(*seed + static_cast<uint32_t>(i))
             : std::optional<uint32_t>{};
-        results.push_back(run(concrete, n_qubits, n_shots, s));
+        const PauliChannelTable* table =
+            pauli_channels.empty() ? nullptr
+                                   : &pauli_channels[pauli_channels.size() == 1 ? 0 : i];
+        results.push_back(run(concrete, n_qubits, n_shots, s, std::nullopt, table));
     }
     return results;
 }

@@ -3,7 +3,15 @@
 from collections.abc import Callable, Mapping, Sequence, Set
 import enum
 import types
-from typing import Annotated, Any, ClassVar, Final, Self, overload
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Final,
+    Self,
+    SupportsIndex,
+    overload
+)
 
 import numpy
 import numpy.typing
@@ -31,7 +39,7 @@ def _blas_pool_workers() -> int:
 def _configured_thread_count() -> int:
     """Internal: the worker count every qarpx parallel layer uses."""
 
-__abi_version__: int = 17
+__abi_version__: int = 18
 
 __source_dir__: str
 
@@ -1521,6 +1529,11 @@ class QASM2Absorber:
     def source_name(self) -> str: ...
 
 class SamplingResult:
+    def __init__(self, counts: Mapping[SupportsIndex, SupportsIndex], n_shots: int, n_qubits: int, *, n_cbits: int = 0, cbit_history: Sequence[Sequence[object]] = ()) -> None:
+        """
+        A sampling result built outside a simulator.  counts maps LSB outcome integers to shot counts summing to n_shots; cbit_history holds n_shots rows of n_cbits bits, or nothing when n_cbits == 0.  ValueError on any violation.
+        """
+
     @property
     def n_qubits(self) -> int: ...
 
@@ -1591,6 +1604,26 @@ def _parts_digest(parts: Sequence[tuple[Sequence[Command], int]]) -> int:
     Internal: _commands_digest of each part's commands repeated count times, in order, without materialising the stream.
     """
 
+class PauliChannelTable:
+    """
+    Per-run Pauli channels on positions of a command list, for QarpSimulator.run / batch_run.  Row k fires after commands[command[k]], after that command's NoiseModel channel; any active row puts the run on the trajectory path.  Built from NumPy arrays: int64 indices, float64 probs.  A row cannot follow a Measure or a branch marker, so measurement crosstalk goes on a following command or a Barrier.  Combine tables with +; len() counts every row.
+    """
+
+    def __init__(self, command: Annotated[NDArray[numpy.int64], dict(shape=(None,), device='cpu', writable=False)], qubit: Annotated[NDArray[numpy.int64], dict(shape=(None,), device='cpu', writable=False)], probs: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), device='cpu', writable=False)]) -> None:
+        """
+        One-qubit rows from NumPy arrays (int64 command and qubit, float64 probs of shape (n, 3)): after commands[command[k]], apply X, Y, Z to qubit[k] with probabilities probs[k] = (p_x, p_y, p_z).
+        """
+
+    @staticmethod
+    def two_qubit(command: Annotated[NDArray[numpy.int64], dict(shape=(None,), device='cpu', writable=False)], qubits: Annotated[NDArray[numpy.int64], dict(shape=(None, 2), device='cpu', writable=False)], probs: Annotated[NDArray[numpy.float64], dict(shape=(None, 15), device='cpu', writable=False)]) -> PauliChannelTable:
+        """
+        Two-qubit rows from NumPy arrays (int64 command and qubits of shape (n, 2), float64 probs of shape (n, 15)), in PauliChannel2q order: probs[k][j] applies Pauli (j+1) & 3 to qubits[k][0] and ((j+1) >> 2) & 3 to qubits[k][1], with I, X, Y, Z = 0, 1, 2, 3.
+        """
+
+    def __add__(self, other: PauliChannelTable, /) -> PauliChannelTable: ...
+
+    def __len__(self) -> int: ...
+
 class QarpSimulator:
     @overload
     def __init__(self) -> None: ...
@@ -1631,12 +1664,15 @@ class QarpSimulator:
     DEFAULT_FUSION_MIN_QUBITS: Final[int] = ...
     """(arg: object, /) -> int"""
 
-    def run(self, commands: Sequence[Command], n_qubits: int, n_shots: int, seed: int | None = None, *, initial_state: Annotated[NDArray[numpy.complex128], dict(shape=(None,), order='C', device='cpu', writable=False)] | None = None) -> SamplingResult:
+    def run(self, commands: Sequence[Command], n_qubits: int, n_shots: int, seed: int | None = None, *, initial_state: Annotated[NDArray[numpy.complex128], dict(shape=(None,), order='C', device='cpu', writable=False)] | None = None, pauli_channels: PauliChannelTable | None = None) -> SamplingResult:
         """
-        initial_state seeds the register with LSB-indexed amplitudes (length 2^n_qubits, unit norm within 1e-10) instead of |0...0>.
+        initial_state seeds the register with LSB-indexed amplitudes (length 2^n_qubits, unit norm within 1e-10) instead of |0...0>.  pauli_channels (a PauliChannelTable) is validated against commands.
         """
 
-    def batch_run(self, commands: Sequence[Command], n_qubits: int, n_shots: int, param_sets: Sequence[Mapping[str, float]], seed: int | None = None) -> list[SamplingResult]: ...
+    def batch_run(self, commands: Sequence[Command], n_qubits: int, n_shots: int, param_sets: Sequence[Mapping[str, float]], seed: int | None = None, *, pauli_channels: Sequence[PauliChannelTable] | None = None) -> list[SamplingResult]:
+        """
+        pauli_channels: one PauliChannelTable shared by every set, or one per set.
+        """
 
     def statevector(self, commands: Sequence[Command], n_qubits: int, *, initial_state: Annotated[NDArray[numpy.complex128], dict(shape=(None,), order='C', device='cpu', writable=False)] | None = None) -> Annotated[NDArray[numpy.complex128], dict(shape=(None,))]:
         """
