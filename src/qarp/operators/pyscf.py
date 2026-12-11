@@ -34,9 +34,8 @@ def _n_orbitals(mf: Any) -> int:
 
 def _mo_integrals(mf: Any, coefficients: tuple[NDArray, ...]) -> NDArray:
     """Honor the configured DF object, then supplied AO integrals, then the molecule."""
-    fitting = getattr(mf, "with_df", None)
-    if fitting:
-        values = fitting.ao2mo(coefficients, compact=False)
+    if isinstance(mf, _pyscf("df.df_jk")._DFHF) and mf.with_df:
+        values = mf.with_df.ao2mo(coefficients, compact=False)
     else:
         ao_integrals = getattr(mf, "_eri", None)
         source = mf.mol if ao_integrals is None else ao_integrals
@@ -47,9 +46,10 @@ def _mo_integrals(mf: Any, coefficients: tuple[NDArray, ...]) -> NDArray:
 def integrals_from_mf(mf: Any) -> tuple[float, NDArray, NDArray]:
     """MO spatial integrals in chemists' notation, honoring DF and supplied AO integrals.
 
-    Uses the existing ``mf.with_df`` when enabled, otherwise ``mf._eri`` or
-    molecular integrals. The dense full-space two-electron tensor is quartic
-    in the MO count; use :func:`active_space_from_mf` for a restricted active space.
+    Uses the existing ``mf.with_df`` for density-fitted mean fields, otherwise
+    ``mf._eri`` or exact molecular integrals, including for COSX inputs.
+    The dense full-space two-electron tensor is quartic in the MO count.
+    Use :func:`active_space_from_mf` for a restricted active space.
     """
     _pyscf("ao2mo")
     constant = float(mf.energy_nuc())
@@ -64,7 +64,7 @@ def fermion_operator_from_mf(mf: Any, threshold: float = 1e-12) -> FermionOperat
 
 
 def onv_from_mf(mf: Any) -> Onv:
-    """Reference determinant as an abab ONV, from ``mf.mol.nelec``; RHF, ROHF and UHF alike."""
+    """Build an abab ONV by filling each spin's lowest MO indices from ``mf.mol.nelec``."""
     n_alpha, n_beta = mf.mol.nelec
     occupations = [2] * n_beta + [1] * (n_alpha - n_beta)
     occupations += [0] * (_n_orbitals(mf) - len(occupations))
@@ -79,7 +79,9 @@ def active_space_from_mf(
     Uses PySCF CASCI effective-Hamiltonian getters without running a solver.
     Only active MOs are transformed for the two-electron tensor; the constant
     includes nuclear and frozen-core energies. The supplied DF configuration
-    and orbital order are retained. Output storage is quartic in active MOs.
+    and orbital order are retained. The ONV fills each spin's lowest active
+    indices. COSX inputs use exact integrals for both the core and active
+    terms. Output storage is quartic in active MOs.
     """
     mcscf = _pyscf("mcscf")
     n_core, remainder = divmod(mf.mol.nelectron - active_electrons, 2)
@@ -96,6 +98,9 @@ def active_space_from_mf(
     if active_counts[1] < 0:
         raise ValueError("Active electrons cannot remove unpaired reference electrons.")
     onv = active_space(onv_from_mf(mf), active_counts, active_orbitals)
+    if isinstance(mf, _pyscf("sgx.sgx")._SGXHF):
+        # CASCI delegates the frozen-core J/K calculation to its SCF object.
+        mf = mf.undo_sgx()
     cas = mcscf.CASCI(mf, active_orbitals, active_electrons)
     h1, constant = cas.get_h1eff(mf.mo_coeff)
     h2 = _pyscf("ao2mo").restore(1, cas.get_h2eff(mf.mo_coeff), active_orbitals)
@@ -177,6 +182,7 @@ def unrestricted_integrals_from_mf(
     Per-spin spatial blocks — no spin-orbital index exists here.  The abab
     interleave happens once, in ``spin_blocks_to_spin_orbital`` (via
     ``unrestricted_integrals_to_fermion_operator``); never an aabb layout.
+    The integral source follows :func:`integrals_from_mf`.
     """
     _pyscf("ao2mo")
     constant = float(mf.energy_nuc())

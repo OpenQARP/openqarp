@@ -1,18 +1,12 @@
 # Respect PySCF integral settings and extract active spaces directly
 
-**Status:** Implemented; PR review pending
+**Status:** Planned
 **Author:** Antonio Márquez Romero (+ Codex)
 **Date:** 2026-11-16
-**Updated:** 2026-11-18
-**Tier:** Trivial (bugfix + regression tests; proposed, subject to reviewer confirmation)
+**Updated:** 2026-12-11
+**Tier:** Standard
 **Branch:** `fix/molecular_integrals`
-**Green-lit:** Not applicable for the proposed tier.
-**Workflow:** [The contribution guide](../../CONTRIBUTING.md#how-contributions-flow)
-lists a bugfix with regression tests under the Trivial tier. This change corrects
-existing PySCF adapters, with no new public API or convention changes. Use the
-Trivial PR checklist and request normal implementation review. This file records
-the design and validation; Gate 1 applies only if a reviewer promotes the PR to
-a planned contribution.
+**Green-lit:**
 **Scope:**
 
 - `docs/contributions/molecular_integrals_plan.md` (this plan)
@@ -60,12 +54,14 @@ their shared narrative documentation when rebasing.
 
 **Full-space extraction.** Share a private AO-to-MO dispatch within `pyscf.py`:
 
-1. When `mf.with_df` is enabled, use that exact object's `ao2mo` method, retaining
-   its auxiliary basis and configured factors/files. Do not create a replacement
-   fitting object or fall back to conventional integrals after a DF failure.
+1. Follow PySCF's density-fitting check, `isinstance(mf, df.df_jk._DFHF) and
+   mf.with_df`. Use the configured object's `ao2mo` method to retain its
+   auxiliary basis and factors/files. Propagate errors from that object.
 2. Otherwise transform `mf._eri` when it is available, respecting supplied or
    cached AO integrals.
 3. Otherwise transform from `mf.mol`, preserving the conventional fallback.
+
+COSX uses the conventional integral source on the supplied orbitals.
 
 Request unpacked output (`compact=False`) and return dense chemists'-notation
 tensors with the existing shapes. Apply the dispatch to restricted integrals
@@ -91,6 +87,10 @@ columns reach the two-electron transformation. PySCF computes the core potential
 in the AO basis; this avoids a full MO tensor but does not eliminate AO/DF work
 or the returned `N_active**4` tensor. Construct the reference ONV from the
 remaining alpha/beta counts after freezing the core, preserving ROHF spin.
+For COSX inputs, use PySCF's `undo_sgx()` view in CASCI so that the core J/K
+contraction and active tensor use the same exact integral source. The supplied
+MO order determines the tensors. The reference ONV represents the HF
+determinant only if each spin's occupied orbitals precede its virtual orbitals.
 
 The extraction mechanism follows PySCF's [CASCI getters](
 https://pyscf.org/_modules/pyscf/mcscf/casci.html) and [DF-CASCI implementation](
@@ -159,8 +159,9 @@ qarpx objects inside tests. Guard numerical tests when PySCF is absent.
 | UHF DF blocks include the correct cross-spin block | Separate alpha/beta transformations of AO DF factors and their NumPy contractions; UHF determinant expectation agrees with fully DF PySCF HF | `tests/test_operators/test_pyscf_helpers.py` |
 | Custom `_eri` takes precedence over molecular recomputation with DF disabled (`with_df=None` included) | Deliberately modified symmetric AO tensor with direct NumPy MO contraction; CASCI effective integrals for the same custom Hamiltonian | `tests/test_operators/test_pyscf_helpers.py` |
 | Conventional RHF/ROHF/UHF behavior and reference ONVs remain correct | Existing independent HF/FCI oracles and analytic occupation patterns, retained | `tests/test_operators/test_pyscf_helpers.py` |
-| Direct active extraction agrees term by term for conventional/DF inputs, frozen cores and no core | PySCF CASCI effective terms plus QARP operator eigenenergy versus independently run CASCI in fixed `(n_alpha, n_beta)` sector | `tests/test_operators/test_pyscf_helpers.py` |
-| Orbital permutations crossing the active/external boundary are honored without changing the supplied MO coefficients | PySCF CASCI effective terms evaluated with the explicitly permuted coefficient matrix; independent small AO-to-MO contraction | `tests/test_operators/test_pyscf_helpers.py` |
+| COSX yields exact restricted, unrestricted and frozen-core active-space integrals on the supplied orbitals | Direct AO-to-MO contractions, including the core contribution from the exact Coulomb and exchange terms | `tests/test_operators/test_pyscf_helpers.py` |
+| Direct active extraction agrees term by term for conventional/DF inputs, frozen cores and no core | PySCF CASCI effective terms, an independent AO factor contraction for the no-core DF tensor, and QARP operator eigenenergy versus independently run CASCI in fixed `(n_alpha, n_beta)` sector | `tests/test_operators/test_pyscf_helpers.py` |
+| Orbital permutations crossing the active/external boundary are honored without changing the supplied MO coefficients | PySCF CASCI effective terms and independent AO-to-MO contractions over explicitly permuted columns. With the occupied orbital moved outside the active window, the ONV still fills the lowest active indices. | `tests/test_operators/test_pyscf_helpers.py` |
 | Named LiH incident: fully DF Hamiltonian matches DF-CASCI; changing the auxiliary basis is respected | Independently run DF-CASCI total energies; conventional recomputation on the same DF orbitals is a negative control exceeding the energy tolerance | `tests/test_operators/test_pyscf_helpers.py` |
 | Generic restricted/unrestricted frozen-core reductions also accept DF tensors | PySCF effective core/one-electron terms for supported reference cases; direct factor contractions for active two-electron blocks | `tests/test_operators/test_active_space.py` |
 | Active extraction never builds full-MO ERIs or runs an electronic solver | Instrument conventional and DF transformations to require `ncas` MO columns; make `integrals_from_mf` and solver kernels fail if called (structural guard, additional to energy oracles) | `tests/test_operators/test_pyscf_helpers.py` |
@@ -191,20 +192,26 @@ qarpx objects inside tests. Guard numerical tests when PySCF is absent.
 - [x] *(2026-11-17)* Run Ruff, mypy and documentation code checks appropriate to the edited files;
   verify >=80% changed-line coverage and retain the coverage floor. Check numerical
   regressions on PySCF 2.10 and the development environment's version.
-- [ ] Include the local validation and scope in the PR description, use the
-  Trivial PR checklist, and request implementation review.
+- [ ] Record the reviewer's green-light in the plan header and complete the
+  Planned PR checklist before requesting final implementation review.
 
-## Scope notes
+## Deviations log
 
-- On 2026-11-17 the author narrowed this contribution to PySCF integral handling
-  and direct active-space extraction. The experimental ADAPT diagnostics,
-  optimizer-result handling, pool extension and associated tests/docs/example
-  were removed from this branch. Independent ADAPT findings are separate work;
-  the legacy factor-of-two pool normalization does not prove that every observed
-  energy discrepancy has the same cause.
-- Active reference ONVs retain alpha/beta counts after freezing doubly occupied
-  cores. This fixes high-spin ROHF references that previously split the active
-  electron total into a low-spin ONV. Added Li/C ROHF oracles.
+- Implementation of Phases 1–3 preceded the green-light on 2026-11-17. The PR
+  opened ready on 2026-11-18. The reviewer agreed to cover both gates in this PR.
+- The plan was changed from Standard to Trivial on 2026-11-18, and this log
+  was removed. The Standard tier and log were restored during review.
+- Active reference ONVs retain alpha/beta counts after freezing the core.
+  High-spin ROHF references previously received a low-spin ONV. The Li and C
+  regressions check the retained spin counts.
+- The active/external permutation row was added after the initial plan commit.
+  Review added the independent AO contraction and the ONV assertion for a
+  permutation that moves an occupied orbital outside the active window.
+- Experimental ADAPT diagnostics, optimizer-result handling, pool extension,
+  and their tests, docs and example were removed on 2026-11-17 as separate work.
+- Review tightened density-fitting detection to match PySCF and added exact
+  COSX regressions for all three extraction functions. It also added an
+  independent factor contraction for the no-core DF regression.
 
 ## Local validation
 
@@ -223,3 +230,10 @@ Integral-only scope validated after removing the broader experimental changes:
 - The editable installation was rebuilt against `src/qarpx` after the layout
   move. The full default suite was exercised on the earlier, broader working
   tree; the current reduced scope was checked with the targeted run above.
+
+Review validation on 2026-12-11 after rebasing onto `develop`:
+
+- The PySCF helper, active-space, and integral suites each ran as one set on
+  PySCF 2.10.0 and 2.14.0, with 65 tests passing on each version.
+- The chemistry run covered all 29 changed executable lines in the PySCF
+  adapter. Ruff, mypy, the documentation checks, and the notebook passed.

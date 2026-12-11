@@ -675,9 +675,11 @@ reference ONV — :func:`~qarp.operators.pyscf.active_space_from_mf` does both:
     integrals, onv_cas = active_space_from_mf(mf, active_electrons=2, active_orbitals=2)
     fop_cas = restricted_integrals_to_fermion_operator(*integrals)
 
-Both full-space adapters use the existing :code:`mf.with_df` object when enabled,
-including its auxiliary basis and stored factors. Otherwise they transform supplied
-:code:`mf._eri` AO integrals, or conventional molecular integrals if these are absent.
+For density-fitted mean fields, both full-space adapters use the existing
+:code:`mf.with_df` object, including its auxiliary basis and stored factors.
+Otherwise they transform supplied :code:`mf._eri` AO integrals, or conventional
+molecular integrals if these are absent. COSX inputs use exact integrals in the
+supplied orbital basis, including for the frozen-core terms in active spaces.
 Errors from a configured DF backend propagate rather than switching approximations.
 This corrects earlier behavior that always recomputed conventional integrals from
 :code:`mf.mol`, even for density-fitted HF orbitals. With J-only fitting
@@ -707,9 +709,11 @@ settings, extract from that reference object directly:
         float(core_constant), h1_ref, h2_ref
     )
 
-Permute the MO coefficients once before building integrals, reference states and
-properties, and retain that same basis for every comparison. No SCF rerun is needed
-to register an orbital permutation. See
+The integrals follow the supplied MO column order for any permutation without an
+SCF rerun. Use the same order for reference states and properties. The reference
+ONV fills the lowest-index orbitals for each spin, using the active window after
+the frozen core for :code:`active_space_from_mf`. It represents the HF determinant
+only when each spin's occupied orbitals still precede its virtual orbitals. See
 ``examples/operators/mwe_density_fitted_active_space.ipynb``.
 
 A correlated reference — a pyscf FCI or CASCI vector rather than the single determinant — goes

@@ -355,6 +355,53 @@ def _df_tensor_oracle(mf, ca, cb):
     return tensor
 
 
+def _exact_tensor_oracle(mf, ca, cb):
+    ao = mf.mol.intor("int2e")
+    return np.einsum("uvwx,up,vq,wr,xs->pqrs", ao, ca, ca, cb, cb, optimize=True)
+
+
+def _frozen_first_orbital_oracle(constant, h, g):
+    core_energy = constant + 2 * h[0, 0] + g[0, 0, 0, 0]
+    h_active = h[1:, 1:] + 2 * g[1:, 1:, 0, 0] - g[1:, 0, 0, 1:]
+    return core_energy, h_active, g[1:, 1:, 1:, 1:]
+
+
+@requires_pyscf
+def test_restricted_cosx_uses_exact_integrals(lih_mf):
+    from pyscf import sgx
+
+    mf = sgx.sgx_fit(lih_mf).run(conv_tol=1e-12)
+    assert mf.converged
+    c = mf.mo_coeff
+    constant = mf.energy_nuc()
+    h = c.T @ mf.get_hcore() @ c
+    g = _exact_tensor_oracle(mf, c, c)
+    for actual, expected in zip(integrals_from_mf(mf), (constant, h, g), strict=True):
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-10)
+
+    integrals, onv = active_space_from_mf(mf, 2, 3)
+    reference = _frozen_first_orbital_oracle(constant, h[:4, :4], g[:4, :4, :4, :4])
+    for actual, expected in zip(integrals, reference, strict=True):
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-10)
+    assert onv == [1, 1, 0, 0, 0, 0]
+
+
+@requires_pyscf
+def test_unrestricted_cosx_uses_exact_integrals():
+    from pyscf import gto, scf, sgx
+
+    mf = sgx.sgx_fit(scf.UHF(gto.M(atom=H3, basis="sto3g", spin=1, verbose=0)))
+    mf.run(conv_tol=1e-12)
+    assert mf.converged
+    constant, (ha, hb), (gaa, gab, gbb) = unrestricted_integrals_from_mf(mf)
+    ca, cb = mf.mo_coeff
+    np.testing.assert_allclose(constant, mf.energy_nuc(), rtol=0, atol=1e-10)
+    for actual, c in [(ha, ca), (hb, cb)]:
+        np.testing.assert_allclose(actual, c.T @ mf.get_hcore() @ c, rtol=0, atol=1e-10)
+    for actual, a, b in [(gaa, ca, ca), (gab, ca, cb), (gbb, cb, cb)]:
+        np.testing.assert_allclose(actual, _exact_tensor_oracle(mf, a, b), rtol=0, atol=1e-10)
+
+
 @requires_pyscf
 def test_df_integrals_use_existing_factors_over_cached_eri(df_lih):
     mf = df_lih.copy()
@@ -450,6 +497,26 @@ def test_active_transform_only_active_columns_and_never_runs_solver(df_lih, monk
 
 
 @requires_pyscf
+def test_active_permutation_across_external_boundary(lih_mf):
+    mf = lih_mf.copy()
+    mf.mo_coeff = lih_mf.mo_coeff[:, [0, 4, 2, 3, 1, 5]]
+    requested = mf.mo_coeff.copy()
+    c = requested[:, :4]
+    exact = _frozen_first_orbital_oracle(
+        mf.energy_nuc(), c.T @ mf.get_hcore() @ c, _exact_tensor_oracle(mf, c, c)
+    )
+
+    integrals, onv = active_space_from_mf(mf, 2, 3)
+
+    np.testing.assert_array_equal(mf.mo_coeff, requested)
+    for actual, expected in zip(integrals, exact, strict=True):
+        np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-10)
+    assert onv == [1, 1, 0, 0, 0, 0]
+    energy = _determinant_energy(restricted_integrals_to_fermion_operator(*integrals), onv)
+    assert abs(energy - mf.e_tot) > 1e-3
+
+
+@requires_pyscf
 @pytest.mark.parametrize("cached", [False, True])
 def test_conventional_integral_source_oracle(lih_mf, cached):
     from pyscf import ao2mo
@@ -532,17 +599,13 @@ def test_rohf_active_space_retains_reference_spin(atom, spin, electrons, orbital
 
 
 @requires_pyscf
-def test_df_errors_are_not_silently_replaced_by_exact_integrals(lih_mf):
-    from types import SimpleNamespace
-
-    mf = lih_mf.copy()
-
+def test_df_errors_are_not_silently_replaced_by_exact_integrals(df_lih, monkeypatch):
     def broken(*args, **kwargs):
         raise RuntimeError("Configured DF data unavailable")
 
-    mf.with_df = SimpleNamespace(ao2mo=broken)
+    monkeypatch.setattr(df_lih.with_df, "ao2mo", broken)
     with pytest.raises(RuntimeError, match="Configured DF data unavailable"):
-        integrals_from_mf(mf)
+        integrals_from_mf(df_lih)
 
 
 @requires_pyscf
@@ -557,6 +620,8 @@ def test_df_no_core_active_extraction(df_lih):
         (constant, h1, h2), (cref, href, ao2mo.restore(1, cas.get_h2eff(), 3)), strict=True
     ):
         np.testing.assert_allclose(actual, expected, rtol=0, atol=1e-10)
+    active = df_lih.mo_coeff[:, :3]
+    np.testing.assert_allclose(h2, _df_tensor_oracle(df_lih, active, active), rtol=0, atol=1e-10)
 
 
 @requires_pyscf
