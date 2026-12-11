@@ -1,11 +1,11 @@
 # Iterative quantum phase estimation with a classical-loop and a dynamic-circuit mode
 
-**Status:** Planned
+**Status:** Landed
 **Author:** Stefano Scali (+ Claude Code)
 **Date:** 2026-12-11
 **Tier:** Structural
 **Branch:** feature/iqpe
-**Green-lit:**
+**Green-lit:** 2026-12-11, plan blob 093af0276f9912f0a3f9f4e5c079224384fe4074
 **Scope:**
 - New: `src/qarp/blocks/_primitives/iqpe_block.py`,
   `src/qarp/algorithms/_composite/iqpe.py`,
@@ -478,6 +478,17 @@ Settled in review (numerics and architecture peer reviews of this plan):
 
 ## Deviations log
 
+- Phase 1: the §14 sentence quoted in Design also says "on an engine with
+  `supports_cbit_readout`", the capability the same section introduces.
+- Phase 1: the `measured_cbits` setter writes `supports_exact` as
+  `value is None and type(self).supports_exact`, so a subclass declaring
+  `supports_exact = False` keeps it; for `Sampler` itself this is the
+  planned `value is None`.
+- Phase 1: `distribution_from_cbits` also raises `ValueError` on a register
+  with no shots, a case the plan did not list.
+- Phase 1: the "terminal measurements only (program path)" test row reads
+  terminal-only circuits through `QarpEngine`, but no assertion pins that
+  they ran the program path: `Engine.kernels` lists `gates` for both paths.
 - Phase 1: `Sampler.measured_cbits = []` raises `ValueError`.  The plan left
   the empty list open; read as cbits it would give a 0-bit distribution while
   `measured_qubits=[]` reads every qubit, so the two readouts would disagree
@@ -486,6 +497,21 @@ Settled in review (numerics and architecture peer reviews of this plan):
   `__init__` and the setter, and is read back as `Optional[list[int]]` (the
   setter copies, so a caller's list is never aliased); the API sketch had
   `list` for both, which made `Sampler(measured_cbits=range(m))` fail mypy.
+- Phase 2: the shared round parts come from several helpers
+  (`_ancilla_h`, `_controlled_unitary`, `_placed_state`, `_bit_correction`),
+  not one; the round block's correction-then-`H` leaf is built inline, since
+  the dynamic circuit puts its conditionals between the two.
+- Phase 2: `IQPERoundBlock` omits `P` when the correction is exactly zero
+  (`P(0)` is the identity, so the unitary is unchanged; the gate count drops
+  by one), and rejects `correction=True` with `TypeError` as `power`
+  rejects a bool.
+- Phase 2: validation and the vote are module-level helpers not in the API
+  sketch: `validate_iqpe_blocks` and `validate_n_bits` in the private block
+  module (the `validate_amplification_blocks` precedent) and `_majority` in
+  the algorithm module.  None is exported.
+- Phase 3: `IQPEBlock` adds its one built controlled unitary `2^{m-1-r}`
+  times per round instead of a `Repeat`: it declares no `structure()`, so no
+  reader of a `Repeat` exists for it.
 - Phase 3: `IQPE.dynamic` is a read-only property fixed at construction, so
   the mode `run()` uses is the one `build()` compiled.
 - Phase 4: the notebook adds a third section beyond the plan's two, a mixed

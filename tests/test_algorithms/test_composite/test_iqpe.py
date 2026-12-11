@@ -286,7 +286,7 @@ def test_modes_agree_on_dyadic_phases(phi):
 
 
 def test_dynamic_has_no_exact_mode():
-    with pytest.raises(CapabilityError):
+    with pytest.raises(CapabilityError, match="no exact readout"):
         _iqpe(ComputationalBasisStateBlock([1]), _phase_u(0.25), qarp.EXACT, dynamic=True)
 
 
