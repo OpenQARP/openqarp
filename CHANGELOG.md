@@ -27,6 +27,13 @@ All notable changes to OpenQARP are recorded here. The format follows
   a `QarpEngine` device wider than the block, or a `StateVector` operator wider
   than the ket.  The extra qubits start in |0⟩.  `Sampler` and `StateVector`
   raised `ValueError` there, and so did the adjoint gradient.
+- `integrals_from_mf`, `unrestricted_integrals_from_mf`, and
+  `active_space_from_mf` now honor PySCF density fitting and use custom
+  `mf._eri` AO integrals when density fitting is disabled. The change also
+  applies to `fermion_operator_from_mf` through `integrals_from_mf`.
+  `active_space_from_mf` transforms only active MOs, preserves the high-spin
+  ROHF reference occupations, and raises `ValueError` for invalid active
+  windows that previously returned incorrect results.
 
 ## [0.2.0] - 2026-11-13
 
