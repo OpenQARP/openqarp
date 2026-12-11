@@ -30,7 +30,9 @@
   `docs/contracts/qarp_conventions.md` (§14 *One result contract*, capability
   list), `docs/source/algorithms.rst`, `docs/source/blocks.rst`,
   `docs/source/errors.rst` (capability table),
-  `docs/source/tutorial.rst` (phase-estimation table), `CHANGELOG.md`,
+  `docs/source/tutorial.rst` (phase-estimation table),
+  `docs/source/configuration.rst` (structured-execution paragraph; declared
+  in the Deviations log), `CHANGELOG.md`,
   `docs/contributions/README.md` (index row)
 - Untouched: no binding change, so `src/qarpx/python/qarpx.pyi` and the ABI
   stamp stay as they are (cbit packing is Python); `docs/api/*.rst` are
@@ -106,10 +108,12 @@ The ancilla is qubit 0 and the system register is qubits `1 … n`, as in
 
 ### Blocks (§13)
 
-Both extend `CompositeBlockBase`.  The per-round parts (ancilla `H`, the
-built controlled unitary, the correction-then-`H` leaf) come from one
-module-level helper in `iqpe_block.py`, so both blocks share one source for
-them.
+Both extend `CompositeBlockBase`.  The per-round parts they share (ancilla
+`H`, the built and placed controlled unitary, the placed probe, the per-bit
+correction angle) come from module-level helpers in `iqpe_block.py`; the
+correction-then-`H` leaf of the round block is built inline, since the
+dynamic circuit puts its conditionals between the two.  The dynamic circuit
+builds its controlled unitary once and adds it `2^{m-1-r}` times per round.
 
 - `IQPERoundBlock` — the circuit of one classical-loop round: ancilla `H`,
   state preparation, `Repeat(controlled U, power)`, `P(correction)` then `H`
@@ -126,7 +130,7 @@ them.
   make the part parametric, the planner declines it, and the ladder would be
   built, so a `Symbol` raises `TypeError`.
 - `IQPEBlock` — the whole dynamic circuit: state preparation once, then per
-  round `H`, `Repeat(controlled U, 2^{m-1-r})`, one `ConditionalBlock` per
+  round `H`, the controlled `U` added `2^{m-1-r}` times, one `ConditionalBlock` per
   earlier cbit holding `P(-π/2^{r-s})`, `H`, `MeasureBlock(ancilla → cbit r)`,
   and `ResetBlock(ancilla)` between rounds (none after the last).  Children of
   a `CompositeBlockBase` get disjoint cbit ranges, so every `MeasureBlock` and
@@ -203,7 +207,7 @@ or a dominant overlap.
 
 ### Sampler reads the classical register (§14 edit)
 
-`Sampler` gains `measured_cbits: Optional[list[int]] = None`.  When set,
+`Sampler` gains `measured_cbits: Optional[Sequence[int]] = None`.  When set,
 the result is a `SamplingDistribution` keyed by tuples whose position `i`
 holds cbit `cbits[i]`, exactly as position `i` holds qubit
 `measured_qubits[i]` on the qubit path, built from the per-shot end-of-shot
@@ -252,7 +256,8 @@ measured qubits" is amended in place, not appended to, so it does not
 contradict itself: "… from LSB-first bit tuples over the measured qubits, or,
 with `measured_cbits`, over those bits of the end-of-shot classical register
 (key position `i` is cbit `measured_cbits[i]`; `Reset` never writes a cbit;
-finite shots only), to probabilities …".  §14's list of capability failures
+finite shots only, on an engine with `supports_cbit_readout`), to
+probabilities …".  §14's list of capability failures
 gains "classical-register readout".  The `n_bits_measured` docstrings in
 `_sampling_distribution.py` ("the number of measured qubits") say "measured
 bits".
@@ -268,13 +273,13 @@ class Sampler(PrimitiveAlgorithm):
         n_shots: Optional[Union[int, Shots]] = None,
         measured_qubits: Optional[list[int]] = None,
         initial_state=None,
-        measured_cbits: Optional[list[int]] = None,
+        measured_cbits: Optional[Sequence[int]] = None,
     ): ...
 
     @property
     def measured_cbits(self) -> Optional[list[int]]: ...
     @measured_cbits.setter
-    def measured_cbits(self, value: Optional[list[int]]) -> None:
+    def measured_cbits(self, value: Optional[Sequence[int]]) -> None:
         ...  # also sets self.supports_exact = value is None
 
 # src/qarp/algorithms/_primitives/primitive_algorithm.py
@@ -412,43 +417,43 @@ objects), with seeded engines.
 
 ### Phase 1 — Sampler reads the classical register
 
-- [ ] `distribution_from_cbits`, `Sampler.measured_cbits` property and
-  validation in `circuits()`
-- [ ] `supports_cbit_readout` on `Engine`/`QarpEngine`, `measured_cbits` on
-  `PrimitiveAlgorithm` and `Runnable`, the check in `_validate_primitive`
-- [ ] §14 conventions edit; `n_bits_measured` docstrings; Sampler paragraph
+- [x] `distribution_from_cbits`, `Sampler.measured_cbits` property and
+  validation in `circuits()` *(2026-12-11)*
+- [x] `supports_cbit_readout` on `Engine`/`QarpEngine`, `measured_cbits` on
+  `PrimitiveAlgorithm` and `Runnable`, the check in `_validate_primitive` *(2026-12-11)*
+- [x] §14 conventions edit; `n_bits_measured` docstrings; Sampler paragraph
   in `docs/source/algorithms.rst`; `supports_exact` message and the readout
-  row in `docs/source/errors.rst`
-- [ ] `test_sampler_cbits.py`, `test_sampling_distribution.py`,
-  `test_capability_validation.py`
+  row in `docs/source/errors.rst` *(2026-12-11)*
+- [x] `test_sampler_cbits.py`, `test_sampling_distribution.py`,
+  `test_capability_validation.py` *(2026-12-11)*
 
 ### Phase 2 — Classical-loop IQPE
 
-- [ ] `iqpe_correction`, the shared round-parts helper, `IQPERoundBlock`,
+- [x] `iqpe_correction`, the shared round-part helpers, `IQPERoundBlock`,
   exports; `EXCLUDED` entry in `tests/strategies.py`, `DECLARING` entry in
-  `tests/test_blocks/test_structure.py`
-- [ ] `IQPE` with `dynamic=False`, exports
-- [ ] block and algorithm tests for the classical loop
+  `tests/test_blocks/test_structure.py` *(2026-12-11)*
+- [x] `IQPE` with `dynamic=False`, exports *(2026-12-11)*
+- [x] block and algorithm tests for the classical loop *(2026-12-11)*
 
 ### Phase 3 — Dynamic-circuit IQPE
 
-- [ ] `IQPEBlock`, exports; `EXCLUDED` entry in `tests/strategies.py`
-- [ ] `IQPE(dynamic=True)`
-- [ ] block and algorithm tests for the dynamic mode, cross-mode agreement
+- [x] `IQPEBlock`, exports; `EXCLUDED` entry in `tests/strategies.py` *(2026-12-11)*
+- [x] `IQPE(dynamic=True)` *(2026-12-11)*
+- [x] block and algorithm tests for the dynamic mode, cross-mode agreement *(2026-12-11)*
 
 ### Phase 4 — Documentation and example
 
-- [ ] IQPE section in `docs/source/algorithms.rst` after DOS-QPE (both
+- [x] IQPE section in `docs/source/algorithms.rst` after DOS-QPE (both
   modes, the non-eigenstate difference, shot accounting, simulation cost);
   blocks in `docs/source/blocks.rst`; `IQPE` row in the phase-estimation table
   of `docs/source/tutorial.rst`.  rst code blocks are linted against the live
-  API
-- [ ] `examples/algorithms/composite/mwe_iqpe.ipynb`: synthetic phase and an
+  API *(2026-12-11)*
+- [x] `examples/algorithms/composite/mwe_iqpe.ipynb`: synthetic phase and an
   H₂ Trotter run in both modes, compared with `QPE`; H₂ built live with pyscf,
   never from `tests/assets`; small `m` and dynamic-mode shots (nightly
-  `nbmake`); notebook JSON `indent=1` like its siblings
-- [ ] `CHANGELOG.md` *Unreleased* entry: `IQPE`, `IQPERoundBlock`,
-  `IQPEBlock`, and `Sampler(measured_cbits=…)`
+  `nbmake`); notebook JSON `indent=1` like its siblings *(2026-12-11)*
+- [x] `CHANGELOG.md` *Unreleased* entry: `IQPE`, `IQPERoundBlock`,
+  `IQPEBlock`, and `Sampler(measured_cbits=…)` *(2026-12-11)*
 
 ## Decisions
 
@@ -473,6 +478,22 @@ Settled in review (numerics and architecture peer reviews of this plan):
 
 ## Deviations log
 
-- (empty — deviations from the green-lit plan are declared in the PR's
-  "Deviations from plan" section and folded back here before merge; silent
-  drift is the violation)
+- Phase 1: `Sampler.measured_cbits = []` raises `ValueError`.  The plan left
+  the empty list open; read as cbits it would give a 0-bit distribution while
+  `measured_qubits=[]` reads every qubit, so the two readouts would disagree
+  silently.
+- Phase 1: `Sampler`'s `measured_cbits` takes `Optional[Sequence[int]]` in
+  `__init__` and the setter, and is read back as `Optional[list[int]]` (the
+  setter copies, so a caller's list is never aliased); the API sketch had
+  `list` for both, which made `Sampler(measured_cbits=range(m))` fail mypy.
+- Phase 3: `IQPE.dynamic` is a read-only property fixed at construction, so
+  the mode `run()` uses is the one `build()` compiled.
+- Phase 4: the notebook adds a third section beyond the plan's two, a mixed
+  probe on which the classical loop lands 0.09 from the nearer eigenphase
+  while the dynamic circuit reads both, illustrating the documented
+  difference between the modes.
+- Phase 4: `docs/source/configuration.rst` (outside the green-lit Scope, now
+  added to it) and §13 of
+  `qarp_conventions.md` name `IQPE`'s round block next to `QPE` and `DOSQPE`
+  as a block that declares its controlled power, so their lists stay
+  complete.

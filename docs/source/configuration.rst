@@ -296,7 +296,8 @@ in order, where a part is a block or ``Repeat(block, count)``.  A primitive
 hands its circuits to the engine unbuilt, and the engine plans a
 declaration before building, so ``QPE`` and ``DOSQPE``, whose blocks declare
 their controlled-U ladder, never build the ladder on a ``QarpEngine``
-without a device: their ``block`` stays unbuilt and the run goes through one
+without a device (nor do the rounds of ``IQPE``'s classical loop, whose
+``IQPERoundBlock`` declares its controlled power): their ``block`` stays unbuilt and the run goes through one
 controlled-powers kernel whatever the ancilla count.  The same holds for any
 primitive over such a block, ``PauliAveraging`` included.
 ``QarpEngine(structured=False)`` builds the full circuit instead.

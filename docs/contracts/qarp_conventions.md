@@ -564,8 +564,8 @@ above.
   as a sequence of parts — a block placed in the declaring block's frame by its own
   `target_qubits`, or `qarp.blocks.Repeat(block, count)` — and must do so before `build()`,
   building only the parts.  The override promises that the parts in order are the block's
-  gate stream; `QPEBlock` and `DOSQPEBlock` declare theirs and add their children from the
-  same list.  Structured execution (§14) lowers a declaration without the block's gate stream
+  gate stream; `QPEBlock`, `DOSQPEBlock` and `IQPERoundBlock` declare theirs and add their
+  children from the same list.  Structured execution (§14) lowers a declaration without the block's gate stream
   and plans a built block from it in place of its children.  An unbuilt block's declaration
   is trusted as lowered; a built block's is checked against its gates (the parts' placed
   streams, a `Repeat` that many times, digest like the block's span in its own frame) and

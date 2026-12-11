@@ -1,0 +1,325 @@
+"""``IQPE``.  Oracles: the analytic phase and its nearest m-bit grid point,
+the closed-form round probability ``sin²(π 2^{m-1-r} φ + ω_r/2)`` with ``ω_r``
+taken from the oracle's own bits, and the exact diagonalization of H₂."""
+
+from math import acos, pi, sin, sqrt
+
+import numpy as np
+import pytest
+from sympy import Symbol
+
+import qarp
+import qarpx as qx
+from qarp.algorithms import IQPE, Sampler, StateVector
+from qarp.algorithms._composite.iqpe import _majority
+from qarp.blocks import ComputationalBasisStateBlock, SimpleBlock, TrotterBlock
+from qarp.engines import QarpEngine
+from qarp.errors import CapabilityError
+from qarp.operators import QubitOperator
+from tests.operator_test_utils import eigenspectrum
+
+M = 4
+
+
+def _phase_u(phi: float) -> SimpleBlock:
+    """``P(2πφ)``: eigenphase ``φ`` on ``|1⟩`` and 0 on ``|0⟩``."""
+    u = SimpleBlock(1, name="U")
+    u.p(0, 2 * pi * phi)
+    return u.build()
+
+
+def _two_phase_u(phi_a: float, phi_b: float) -> SimpleBlock:
+    """Eigenphase ``φ_a`` on ``|0⟩`` and ``φ_b`` on ``|1⟩``: a global phase
+    that control turns into a relative one."""
+    u = SimpleBlock(1, name="U2")
+    u.gphase(2 * pi * phi_a)
+    u.p(0, 2 * pi * (phi_b - phi_a))
+    return u.build()
+
+
+def _iqpe(state, unitary, n_shots, n_bits=M, seed=7, dynamic=False) -> IQPE:
+    return IQPE(
+        state,
+        unitary,
+        n_bits,
+        dynamic=dynamic,
+        primitive=Sampler(n_shots=n_shots),
+        engine=QarpEngine(seed=seed),
+    ).build()
+
+
+def _circular_distance(a: float, b: float) -> float:
+    d = (a - b) % 1.0
+    return min(d, 1.0 - d)
+
+
+def _label_bits(label: int, m: int) -> list[int]:
+    return [(label >> r) & 1 for r in range(m)]
+
+
+def _omega(bits) -> float:
+    """``-2π Σ_{s<r} b_s / 2^{r-s+1}`` for round ``r = len(bits)``."""
+    r = len(bits)
+    return -2 * pi * sum(b / 2 ** (r - s + 1) for s, b in enumerate(bits))
+
+
+def _p1(phis_weights, r: int, bits, m: int = M) -> float:
+    w = _omega(bits)
+    return sum(wt * sin(pi * 2 ** (m - 1 - r) * phi + w / 2) ** 2 for phi, wt in phis_weights)
+
+
+@pytest.mark.parametrize("phi", [3 / 16, 5 / 16, 11 / 16, 13 / 16])
+@pytest.mark.parametrize("n_shots", [qarp.EXACT, 200])
+def test_dyadic_phase_is_recovered_exactly(phi, n_shots):
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(phi), n_shots)
+    assert iqpe.run() == phi
+    assert iqpe.phase_bin == round(phi * 2**M)
+    assert iqpe.bits == tuple(_label_bits(round(phi * 2**M), M))
+    if n_shots is qarp.EXACT:
+        np.testing.assert_allclose(iqpe.round_probabilities, iqpe.bits, atol=1e-12)
+
+
+@pytest.mark.parametrize("phi", [0.3, 0.71])
+def test_exact_rounds_follow_the_closed_form(phi):
+    label = round(phi * 2**M) % 2**M
+    bits = _label_bits(label, M)
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(phi), qarp.EXACT)
+    iqpe.run()
+    assert iqpe.phase_bin == label
+    expected = [_p1([(phi, 1.0)], r, bits[:r]) for r in range(M)]
+    np.testing.assert_allclose(iqpe.round_probabilities, expected, atol=1e-12)
+
+
+def test_finite_shots_reach_the_nearest_grid_point():
+    # Round margins |p1 - 1/2| >= 0.40: a wrong vote at 200 shots is below 1e-27.
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(0.3), 200)
+    assert iqpe.run() == 5 / 16
+    assert [len(d) for d in iqpe.round_distributions] == [2, 2, 2, 2]
+
+
+@pytest.mark.parametrize("dynamic, n_shots", [(False, qarp.EXACT), (False, 200), (True, 200)])
+def test_phase_wraps_to_zero(dynamic, n_shots):
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(0.99), n_shots, dynamic=dynamic)
+    assert iqpe.run() == 0.0
+
+
+@pytest.mark.parametrize("p1, bit", [(0.5, 0), (0.5 + 1e-15, 1), (0.5 - 1e-15, 0)])
+def test_majority_vote_reads_a_tie_as_zero(p1, bit):
+    assert _majority(p1) == bit
+
+
+def test_exact_tie_lands_on_a_neighbour():
+    estimate = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(1 / 32), qarp.EXACT).run()
+    assert estimate in (0.0, 1 / 16)
+
+
+def test_mixed_probe_votes_over_the_weighted_rounds():
+    """Probe 0.7|0⟩ + 0.3|1⟩ in weight over eigenphases 0.3 and 0.71: each
+    round's probability is the weighted closed form, the bits from a greedy
+    loop over it."""
+    phis = [(0.3, 0.7), (0.71, 0.3)]
+    bits: list[int] = []
+    expected = []
+    for r in range(M):
+        p = _p1(phis, r, bits)
+        expected.append(p)
+        bits.append(1 if p > 0.5 else 0)
+    probe = SimpleBlock(1, name="probe")
+    probe.ry(0, 2 * acos(sqrt(0.7)))
+    iqpe = _iqpe(probe, _two_phase_u(0.3, 0.71), qarp.EXACT)
+    iqpe.run()
+    assert iqpe.bits == tuple(bits)
+    np.testing.assert_allclose(iqpe.round_probabilities, expected, atol=1e-12)
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_h2_ground_eigenphase(scaled_h2_hamiltonian_jw, dynamic):
+    """H scaled to [0, 1] and shifted by 0.3: the ground eigenphase of
+    exp(2πiH) is 0.3, off the fixed point 0."""
+    ham, _ = scaled_h2_hamiltonian_jw
+    ham = ham + 0.3 * QubitOperator("")
+    target = eigenspectrum(ham, 4)[0]
+    trotter = TrotterBlock(operator=-ham, n_qubits=4, steps=5, time=2 * pi)
+    hf = ComputationalBasisStateBlock([1, 1, 0, 0])
+    iqpe = _iqpe(hf, trotter, 200, n_bits=6, dynamic=dynamic)
+    estimate = iqpe.run()
+    assert target == pytest.approx(0.3, abs=1e-12)
+    # The Trotter eigenphase sits 0.25 bins from the rounding boundary.
+    assert iqpe.phase_bin == round(target * 2**6) % 2**6
+    assert _circular_distance(estimate, target) <= 2**-6
+
+
+def test_run_before_build_rejected():
+    iqpe = IQPE(ComputationalBasisStateBlock([1]), _phase_u(0.25), M)
+    with pytest.raises(ValueError, match="build"):
+        iqpe.run()
+
+
+def test_build_clears_the_previous_result():
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(0.25), qarp.EXACT)
+    iqpe.run()
+    iqpe.build()
+    assert (iqpe.bits, iqpe.phase, iqpe.round_probabilities) == (None, None, None)
+
+
+def test_free_symbols_rejected_at_build():
+    u = SimpleBlock(1, name="U")
+    u.p(0, Symbol("theta"))
+    iqpe = IQPE(ComputationalBasisStateBlock([1]), u, M)
+    with pytest.raises(ValueError, match="free symbols"):
+        iqpe.build()
+
+
+def test_non_sampler_primitive_rejected():
+    with pytest.raises(TypeError, match="Sampler"):
+        IQPE(ComputationalBasisStateBlock([1]), _phase_u(0.25), M, primitive=StateVector())
+
+
+def test_seeded_sampler_rejected():
+    sampler = Sampler(initial_state=np.array([1.0, 0.0]))
+    with pytest.raises(ValueError, match="initial_state"):
+        IQPE(ComputationalBasisStateBlock([1]), _phase_u(0.25), M, primitive=sampler)
+
+
+@pytest.mark.parametrize("n_bits, error", [(0, ValueError), (True, TypeError), (2.0, TypeError)])
+def test_n_bits_must_be_a_positive_integer(n_bits, error):
+    with pytest.raises(error, match="n_bits"):
+        IQPE(ComputationalBasisStateBlock([1]), _phase_u(0.25), n_bits)
+
+
+def test_width_mismatch_rejected():
+    with pytest.raises(ValueError, match="same register"):
+        IQPE(ComputationalBasisStateBlock([1, 0]), _phase_u(0.25), M)
+
+
+def test_caller_sampler_readout_is_overwritten_on_the_private_copy():
+    sampler = Sampler(n_shots=50, measured_qubits=[1])
+    iqpe = IQPE(
+        ComputationalBasisStateBlock([1]),
+        _phase_u(0.25),
+        M,
+        primitive=sampler,
+        engine=QarpEngine(seed=1),
+    ).build()
+    assert iqpe.run() == 0.25
+    assert iqpe.primitive.measured_qubits == [0]
+    assert sampler.measured_qubits == [1] and sampler.ket is None
+
+
+def test_loop_overwrites_a_caller_sampler_reading_cbits():
+    sampler = Sampler(n_shots=50, measured_cbits=[0])
+    iqpe = IQPE(
+        ComputationalBasisStateBlock([1]),
+        _phase_u(0.25),
+        M,
+        primitive=sampler,
+        engine=QarpEngine(seed=1),
+    ).build()
+    assert iqpe.run() == 0.25
+    assert iqpe.primitive.measured_cbits is None
+    assert iqpe.primitive.measured_qubits == [0]
+    assert sampler.measured_cbits == [0] and sampler.measured_qubits is None
+
+
+# ── dynamic circuit ──────────────────────────────────────────────────────
+
+
+def _tvd_bound(n_outcomes: int, n_shots: int) -> float:
+    """TVD a correct sampler exceeds with probability below 1e-6: the
+    Cauchy-Schwarz bound on its mean plus McDiarmid's deviation term."""
+    return 0.5 * sqrt((n_outcomes - 1) / n_shots) + sqrt(np.log(1e6) / (2 * n_shots))
+
+
+def _fejer(phis_weights, m: int = M) -> dict:
+    """Textbook-QPE label distribution: Σ_j w_j |Σ_x e^{2πix(φ_j - y/M)}|² / M²."""
+    size = 2**m
+    x = np.arange(size)
+    out = {}
+    for y in range(size):
+        p = sum(
+            wt * abs(np.exp(2j * pi * x * (phi - y / size)).sum()) ** 2 / size**2
+            for phi, wt in phis_weights
+        )
+        out[tuple(_label_bits(y, m))] = p
+    return out
+
+
+def _tvd(dist, expected: dict) -> float:
+    return 0.5 * sum(abs(dist.get(k, 0.0) - p) for k, p in expected.items())
+
+
+@pytest.mark.parametrize("phi", [3 / 16, 5 / 16, 11 / 16, 13 / 16])
+def test_dynamic_dyadic_phase_every_shot(phi):
+    """m = 4, so rounds condition on up to three earlier cbits."""
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(phi), 200, dynamic=True)
+    assert iqpe.run() == phi
+    assert dict(iqpe.distribution) == {tuple(_label_bits(round(phi * 2**M), M)): 1.0}
+    assert iqpe.result_probability == 1.0
+    assert iqpe.round_probabilities is None
+
+
+@pytest.mark.parametrize("phi", [0.3, 0.71])
+def test_dynamic_distribution_is_the_fejer_kernel(phi):
+    n_shots = 4000
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(phi), n_shots, dynamic=True)
+    iqpe.run()
+    assert _tvd(iqpe.distribution, _fejer([(phi, 1.0)])) <= _tvd_bound(2**M, n_shots)
+    assert iqpe.phase_bin == round(phi * 2**M) % 2**M
+
+
+def test_dynamic_mixed_probe_reads_each_eigenphase_with_its_weight():
+    n_shots = 4000
+    probe = SimpleBlock(1, name="probe")
+    probe.ry(0, 2 * acos(sqrt(0.7)))
+    iqpe = _iqpe(probe, _two_phase_u(0.3, 0.71), n_shots, dynamic=True)
+    iqpe.run()
+    expected = _fejer([(0.3, 0.7), (0.71, 0.3)])
+    assert _tvd(iqpe.distribution, expected) <= _tvd_bound(2**M, n_shots)
+
+
+@pytest.mark.parametrize("phi", [3 / 16, 13 / 16])
+def test_modes_agree_on_dyadic_phases(phi):
+    loop = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(phi), 100)
+    dynamic = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(phi), 100, dynamic=True)
+    assert loop.run() == dynamic.run()
+    assert loop.bits == dynamic.bits
+
+
+def test_dynamic_has_no_exact_mode():
+    with pytest.raises(CapabilityError):
+        _iqpe(ComputationalBasisStateBlock([1]), _phase_u(0.25), qarp.EXACT, dynamic=True)
+
+
+def test_dynamic_overwrites_the_caller_sampler_readout():
+    sampler = Sampler(n_shots=50, measured_qubits=[1])
+    iqpe = IQPE(
+        ComputationalBasisStateBlock([1]),
+        _phase_u(0.25),
+        M,
+        dynamic=True,
+        primitive=sampler,
+        engine=QarpEngine(seed=1),
+    ).build()
+    assert iqpe.run() == 0.25
+    assert iqpe.primitive.measured_qubits is None
+    assert iqpe.primitive.measured_cbits == list(range(M))
+    assert sampler.measured_qubits == [1] and sampler.measured_cbits is None
+
+
+@pytest.mark.skipif(
+    not (getattr(qx, "CudaqSimulator", None) and qx.CudaqSimulator.available()),
+    reason="qarpx built without CUDA-Q support (QARP_WITH_CUDAQ=OFF)",
+)
+def test_dynamic_rejected_by_cudaq_on_the_readout():
+    from qarp.engines import CudaqEngine
+
+    iqpe = IQPE(
+        ComputationalBasisStateBlock([1]),
+        _phase_u(0.25),
+        M,
+        dynamic=True,
+        primitive=Sampler(n_shots=10),
+        engine=CudaqEngine(target="qpp"),
+    )
+    with pytest.raises(CapabilityError, match="does not record it"):
+        iqpe.build()

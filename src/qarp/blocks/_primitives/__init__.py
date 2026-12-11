@@ -9,6 +9,7 @@ from .brickwork_entangling_block import BrickworkEntanglingBlock
 from .brickwork_pce_block import BrickworkPCEBlock
 from .hea_block import HEABlock
 from .qpe_block import QPEBlock
+from .iqpe_block import IQPEBlock, IQPERoundBlock
 from .dos_qpe_block import DOSQPEBlock
 from .cost_operator_block import CostOperatorBlock
 from .mixed_operator_block import MixedOperatorBlock

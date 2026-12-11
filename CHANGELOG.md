@@ -7,6 +7,24 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `qarp.algorithms.IQPE`, iterative phase estimation: `n_bits` bits of an
+  eigenphase on one ancilla, one bit per round, the inverse QFT replaced by
+  phase corrections from the bits already read.  By default it runs a
+  classical loop of one circuit per round, each bit the majority vote over
+  that round's shots, on every engine and under `n_shots=qarp.EXACT`;
+  `dynamic=True` runs one circuit that measures, resets and reuses the
+  ancilla with classically conditioned corrections, whose shot distribution
+  is that of textbook QPE.  See `examples/algorithms/composite/mwe_iqpe.ipynb`.
+- `qarp.blocks.IQPERoundBlock`, one round of the classical loop, and
+  `qarp.blocks.IQPEBlock`, the whole dynamic circuit.
+- `Sampler(measured_cbits=...)` reads the end-of-shot classical register
+  instead of qubits, so a measured-then-reset qubit can be read.  Finite
+  shots only, and only on an engine that records the register:
+  `Engine.supports_cbit_readout`, `True` on `QarpEngine`; other engines raise
+  `CapabilityError` at build.
+
 ## [0.2.0] - 2026-11-13
 
 ### Added
