@@ -294,3 +294,91 @@ def test_routed_guard_accepts_identity_placement_even_when_swaps_move_the_regist
     _reject_routed_initial_state(sampler, _Layout(initial=None, final=[1, 0]))
     with pytest.raises(CapabilityError, match="initial_logical_to_physical"):
         _reject_routed_initial_state(sampler, _Layout(initial=[1, 0], final=None))
+
+
+# ── A register wider than the seed starts its extra qubits in |0⟩ ────────────
+
+
+def _grid_engine(**kwargs):
+    """A 4-qubit 2×2 device: a 1-qubit block simulates on 4 qubits, unrouted."""
+    return QarpEngine(
+        device=Device(4, architecture=get_nearest_neighbour_architecture(2, 2)), **kwargs
+    )
+
+
+def _ry_block(theta):
+    b = SimpleBlock(1)
+    b.ry(0, theta)
+    return b
+
+
+def test_initial_state_at_pads_the_higher_qubits():
+    """LSB order: qubit 1 in |0⟩ above a 1-qubit seed is ``kron(|0⟩, ψ)``."""
+    psi = _random_state(1)
+    prim = Sampler(ket=_h0_block(1), initial_state=psi)
+    assert np.array_equal(prim.initial_state_at(2), np.kron([1, 0], psi))
+    assert np.array_equal(prim.initial_state_at(1), psi)
+    assert Sampler(ket=_h0_block(1)).initial_state_at(2) is None
+
+
+def test_initial_state_at_leaves_a_wrong_length_for_the_simulator():
+    """Only a power-of-two seed narrower than the register is padded."""
+    prim = Sampler(ket=_h0_block(1), initial_state=np.ones(3) / np.sqrt(3))
+    assert prim.initial_state_at(2).size == 3
+
+
+def test_sampler_exact_on_a_device_wider_than_the_block():
+    """Ry(θ)|1⟩ = −sin(θ/2)|0⟩ + cos(θ/2)|1⟩ (analytic)."""
+    theta = 0.9
+    sampler = Sampler(
+        ket=_ry_block(theta), n_shots=qarp.EXACT, initial_state=np.array([0, 1.0 + 0j])
+    )
+    eng = _grid_engine()
+    eng.build([sampler])
+    dist = dict(eng.run()[0])
+    assert dist[(0,)] == pytest.approx(np.sin(theta / 2) ** 2, abs=ATOL)
+    assert dist[(1,)] == pytest.approx(np.cos(theta / 2) ** 2, abs=ATOL)
+
+
+def test_sampler_finite_shots_on_a_device_wider_than_the_block():
+    sampler = Sampler(ket=_ry_block(0.0), n_shots=200, initial_state=np.array([0, 1.0 + 0j]))
+    eng = _grid_engine(seed=5)
+    eng.build([sampler])
+    assert dict(eng.run()[0]) == {(1,): 1.0}
+
+
+def test_statevector_on_a_device_wider_than_the_block():
+    psi = _random_state(1)
+    theta = 0.4
+    expected = np.vdot(_ry(theta) @ psi, Z @ (_ry(theta) @ psi)).real
+    prim = StateVector(ket=_ry_block(theta), operator=QubitOperator("Z0"), initial_state=psi)
+    eng = _grid_engine()
+    eng.build([prim])
+    assert eng.run()[0] == pytest.approx(expected, abs=ATOL)
+
+
+def test_statevector_operator_wider_than_the_ket():
+    """Qubit 1 starts in |0⟩, so ⟨Z0 Z1⟩ = ⟨Z0⟩ of the seeded ket."""
+    psi = _random_state(1)
+    theta = 0.4
+    expected = np.vdot(_ry(theta) @ psi, Z @ (_ry(theta) @ psi)).real
+    prim = StateVector(ket=_ry_block(theta), operator=QubitOperator("Z0 Z1"), initial_state=psi)
+    eng = QarpEngine()
+    eng.build([prim])
+    assert eng.run()[0] == pytest.approx(expected, abs=ATOL)
+
+
+def test_adjoint_gradient_on_a_device_wider_than_the_block():
+    """d⟨Z⟩/dθ against central differences of the numpy literal."""
+    psi = _random_state(1)
+    theta = Symbol("theta")
+    prim = StateVector(ket=_ry_block(theta), operator=QubitOperator("Z0"), initial_state=psi)
+    eng = _grid_engine()
+    eng.build([prim])
+
+    def ev(t):
+        return np.vdot(_ry(t) @ psi, Z @ (_ry(t) @ psi)).real
+
+    val, eps = 0.3, 1e-6
+    (grad,) = eng.run_gradient({theta: val}, method="adjoint")
+    assert grad[0] == pytest.approx((ev(val + eps) - ev(val - eps)) / (2 * eps), abs=1e-6)

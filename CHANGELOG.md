@@ -7,6 +7,13 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A primitive with `initial_state` now runs on a register wider than its block:
+  a `QarpEngine` device wider than the block, or a `StateVector` operator wider
+  than the ket.  The extra qubits start in |0⟩.  `Sampler` and `StateVector`
+  raised `ValueError` there, and so did the adjoint gradient.
+
 ## [0.2.0] - 2026-11-13
 
 ### Added
