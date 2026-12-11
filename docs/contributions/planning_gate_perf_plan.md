@@ -143,11 +143,11 @@ children can be read (`_children` is not None) and whose span is wider than `K_D
 A leaf, a node whose children cannot be read, a span of at most `K_DERIVE` qubits, a span
 wider than `MAX_COMPOSE_QUBITS` (no table covers it, so a trial only repeats the walk) and
 a span the derivation evaluates on integers (classical commands and `mcx`'s `H · MCZ · H`,
-one cheap table at any width) keep today's order.  The width gate is the stopping rule.  A narrow span is derived directly,
-which is cheap, so inside a kept trial the children derive their own tables instead of
-descending again.  Tables are cached
-by local digest, `None` included, so a span tried during a failed trial is never derived
-twice.  `DERIVE_HEADROOM_LOG2` stays 3.
+one cheap table at any width) keep today's order.  The width gate is the stopping rule.
+A narrow span is derived directly, which is cheap, so inside a kept trial the children
+derive their own tables instead of descending again.  Tables are cached by local digest,
+`None` included, so a span tried during a failed trial is never derived twice.
+`DERIVE_HEADROOM_LOG2` stays 3.
 
 On cost: a failed trial costs at most the children's derivations.  The children's work
 bounds sum to at most the parent's, so a node costs at most about twice today's worst
@@ -449,7 +449,7 @@ Build = plan + `Plan.program()`; later step = `program_statevector`; measured no
 | 64x64 one obstacle, build | 0.30 s | unchanged (walls already descend) | 0.256 s |
 | later steps, 16x16 / 32x32 / 64x64 | 1.3 / 4.6 / 14.8 ms | unchanged | 1.48 / 3.82 / 12.96 ms (16x16: see the log) |
 | adder-declared probe, 32x32: kernels / later step / build | 205 / 50.9 ms / 0.092 s | 13 / ≤ 5 ms / ≤ 0.25 s (Phase 2; prototype 0.197 s: the composition the fences blocked) | 13 / 3.72 ms / 0.190 s |
-| 32x32 wall derivation on 14 threads, if reached | 1.1–1.2 s | ≤ 0.05 s (Phase 3) | 2.9 ms (20 ms on 1 thread) |
+| 32x32 wall derivation on 14 threads, if reached | 1.1–1.2 s | ≤ 0.05 s (Phase 3) | 1.4 ms (8.4 ms on 1 thread) |
 | gate-path step at 1 thread, 32x32 / 64x64, one obstacle | 4.86 / 29.6 s | ≤ 2.0 / ≤ 13 s (Phase 4) | 1.63 / 10.9 s |
 | gate-path step at 1 thread, 64x64, no obstacle | 1.85 s | ≤ 1.0 s (Phase 4) | 0.650 s |
 | gate-path step at 14 threads, 32x32 / 64x64, one obstacle | 1.22 / 4.58 s | unchanged or faster (Phase 4) | 0.999 / 3.08 s |

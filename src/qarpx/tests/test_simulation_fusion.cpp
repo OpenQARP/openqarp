@@ -402,10 +402,8 @@ TEST(SimulationFusion, ShortSingleQubitRunsStayUnfoldedWhenThatIsCheaper) {
 }
 
 TEST(SimulationFusion, EveryFusibleGateHasAPrice) {
-    // The test's own list of every GateType is_fusible admits: a block holding
-    // one of each is priced when it is emitted, and an unpriced type throws.
-    // The list below and the seven never-fused types (Barrier, Measure, Reset,
-    // the three branch markers, GPhase) are every GateType.
+    // Every GateType but the seven never fused (Barrier, Measure, Reset, the
+    // branch markers, GPhase): an unpriced type throws when its block is emitted.
     static_assert(static_cast<int>(GateType::NUM_GATE_TYPES) == 47);
     QarpSimulator sim;
     std::vector<Command> gates;

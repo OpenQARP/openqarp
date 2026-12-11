@@ -449,7 +449,7 @@ def _derive_seconds(threads: "str | None") -> float:
 
 @pytest.mark.bench
 def test_a_one_group_derivation_is_not_slower_on_every_thread():
-    # Per-gate threading inside the derivation cost 1.7–1.9x at R² = 2^16.
+    # A team forked per gate costs 1.7–1.9x serial at R² = 2^16.
     serial = _derive_seconds("1")
     default = _derive_seconds(None)
     assert default <= 1.25 * serial, (default, serial)

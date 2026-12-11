@@ -555,8 +555,8 @@ class _Planner:
         # densifying the span above it.
         if touched and not self._declares_below(node):
             # A wide span's children are planned first: their tables cost a
-            # fraction of the span's.  Narrow spans, spans no table may cover
-            # and spans evaluated on integers derive directly.
+            # fraction of the span's.  Narrow spans, spans wider than any table
+            # and spans evaluated on integers keep the order below.
             if (
                 K_DERIVE < len(touched) <= MAX_COMPOSE_QUBITS
                 and children is not None
@@ -811,9 +811,10 @@ def _cover(
 
 
 def _fold_classical(kernels: list[Kernel], cmds: list) -> list[Kernel]:
-    """Kernels with every unconditioned classical gates kernel composed into
-    the nearest permutation on its qubits, earlier or later, when that
-    permutation covers them; kernels on other qubits commute past it."""
+    """Kernels with every barrier-free gates kernel the derivation evaluates
+    on integers composed into the nearest permutation on its qubits, earlier
+    side first, when that permutation covers them; kernels on other qubits
+    commute past it."""
     out = list(kernels)
     i = 0
     while i < len(out):

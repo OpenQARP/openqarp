@@ -651,10 +651,8 @@ TEST(ProgramDerivation, EqualSlicesFromDifferentBasesShareAVariant) {
 }
 
 TEST(ProgramDerivation, TheGroupCountAdmitsWhatTheAssignmentCountWouldNot) {
-    // An MCZ on six fixed controls is active or skipped: 2 groups of 64
-    // assignments.  Units 6 (H, MCZ, then four rest commands), R = 4:
-    // 96 per group, 192 for two, 6144 for every assignment; the bound at
-    // max_work_log2 = 6 is 7 · 64 = 448.
+    // MCZ on six fixed controls: 2 groups of 64 assignments.  Units 6, R = 4:
+    // 96 per group, 192 for two, 6144 per assignment; bound 7 · 2^6 = 448.
     std::vector<Command> cmds = {
         Command(GateType::H, 0),
         Command(GateType::MCZ, SmallVector<uint32_t, 2>{2, 3, 4, 5, 6, 7, 0}),

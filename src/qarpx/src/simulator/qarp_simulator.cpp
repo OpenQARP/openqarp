@@ -146,10 +146,6 @@ constexpr CTYPE H_MAT[4] = {
     {1.0 / std::numbers::sqrt2, 0.0}, { 1.0 / std::numbers::sqrt2, 0.0},
     {1.0 / std::numbers::sqrt2, 0.0}, {-1.0 / std::numbers::sqrt2, 0.0}
 };
-constexpr CTYPE S_MAT[4] = {
-    {1.0, 0.0}, {0.0, 0.0},
-    {0.0, 0.0}, {0.0, 1.0}
-};
 constexpr CTYPE SX_MAT[4] = {
     {0.5,  0.5}, {0.5, -0.5},
     {0.5, -0.5}, {0.5,  0.5}
@@ -200,20 +196,6 @@ inline std::array<CTYPE, 4> ry_matrix(double theta) {
     const double s = std::sin(theta / 2.0);
     return {{ {c, 0.0}, {-s, 0.0},
               {s, 0.0}, {c, 0.0} }};
-}
-
-// Rz(θ) = diag(e^{-iθ/2}, e^{+iθ/2})
-inline std::array<CTYPE, 4> rz_matrix(double theta) {
-    const double c = std::cos(theta / 2.0);
-    const double s = std::sin(theta / 2.0);
-    return {{ {c, -s}, {0.0, 0.0},
-              {0.0, 0.0}, {c, s} }};
-}
-
-// P(θ) = diag(1, e^{iθ})
-inline std::array<CTYPE, 4> p_matrix(double theta) {
-    return {{ {1.0, 0.0}, {0.0, 0.0},
-              {0.0, 0.0}, {std::cos(theta), std::sin(theta)} }};
 }
 
 // ── Trajectory detection ─────────────────────────────────────────────────────

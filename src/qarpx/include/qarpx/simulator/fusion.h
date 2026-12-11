@@ -34,10 +34,11 @@ using LocalUnitary = std::function<Eigen::MatrixXcd(const Command&)>;
 ///
 /// A flushed block with one gate re-emits that gate verbatim; a 1-qubit block
 /// whose product is the identity within 1e-12 is dropped (matching
-/// `fuse_single_qubit_gates`); a wider block whose members, single-qubit runs
-/// folded, cost less than its pass (fixed per-kernel prices, a diagonal block
-/// priced as one) re-emits them; anything else becomes one `Custom` carrying
-/// the block's unitary and condition.  Exact including global phase (EQ-2).
+/// `fuse_single_qubit_gates`); a wider block whose members cost less than its
+/// pass (fixed per-kernel prices, a diagonal block priced as one) re-emits
+/// them, as written or with single-qubit runs folded, whichever costs less;
+/// anything else becomes one `Custom` carrying the block's unitary and
+/// condition.  Exact including global phase (EQ-2).
 ///
 /// `max_qubits == 0` returns the input unchanged.
 [[nodiscard]] std::vector<Command> fuse_for_simulation(
