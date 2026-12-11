@@ -18,6 +18,7 @@ add_executable(qarpx_tests
     test_dagger_round_trip.cpp
     test_fusion_consistency.cpp
     test_simulation_fusion.cpp
+    test_diagonal_kernels.cpp
     test_program_kernels.cpp
     test_qasm3_emitter.cpp
     test_qasm2_emitter.cpp
