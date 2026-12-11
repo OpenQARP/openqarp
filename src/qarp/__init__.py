@@ -4,11 +4,11 @@ Cross-cutting names only: ``config``, ``EXACT`` / ``Shots``, the result types
 and post-selection.  Public depth: every subpackage is a namespace
 (``absorb``, ``algorithms``, ``blocks``, ``cutting``, ``devices``, ``emit``,
 ``engines``, ``factories``, ``graphs``, ``operators``, ``optimizers``,
-``plotting``, ``resources``, ``utils``), plus two modules — ``errors`` (the
-exception surface, imported qualified: ``qarp.errors.CapabilityError``) and
-``endianness`` (the MSB-boundary conversions, §1 of the conventions).  None
-of them is imported here, so ``import qarp`` stays thin; ``from qarp import *``
-pulls them all.
+``plotting``, ``resources``, ``testing``, ``utils``), plus two modules —
+``errors`` (the exception surface, imported qualified:
+``qarp.errors.CapabilityError``) and ``endianness`` (the MSB-boundary
+conversions, §1 of the conventions).  None of them is imported here, so
+``import qarp`` stays thin; ``from qarp import *`` pulls them all.
 """
 
 __version__ = "0.2.0"
@@ -72,5 +72,6 @@ __all__ = [
     "optimizers",
     "plotting",
     "resources",
+    "testing",
     "utils",
 ]

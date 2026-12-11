@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from hypothesis import HealthCheck, settings
 
-from qarp import config
+from qarp import Consumes, config
 from qarp.blocks import (
     CompositeBlock,
     ComputationalBasisStateBlock,
@@ -21,14 +21,13 @@ config.seed = 1234
 
 
 class _StubEngine(Engine):
-    """Base-default engine: opts into nothing.  ``_sweep`` is the only
-    abstractmethod; ``_compile_one``/``_dispatch_one`` have base bodies and
+    """Base-default engine: opts into nothing beyond both ``Consumes``
+    members.  ``_sweep`` is the only abstractmethod;
+    ``_compile_one``/``_dispatch_one`` have base bodies and
     ``_validate_primitive`` runs before either, so every base-contract
     rejection is reachable through ``build()``."""
 
-    def __init__(self) -> None:
-        self._seed = None
-        self._primitives = []
+    supported_consumes = frozenset({Consumes.COUNTS, Consumes.AMPLITUDES})
 
     def _sweep(self, *args, **kwargs):
         raise NotImplementedError

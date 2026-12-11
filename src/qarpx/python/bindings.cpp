@@ -27,7 +27,10 @@
 #include "qarpx/emit/emitter.h"
 #include "qarpx/synthesis/pauli_exponential.h"
 
+#include <climits>
+#include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -103,6 +106,139 @@ table_to_numpy(std::vector<uint64_t>&& v) {
     });
     const size_t shape[1] = {heap->size()};
     return nb::ndarray<nb::numpy, int64_t, nb::ndim<1>>(heap->data(), 1, shape, owner);
+}
+
+// PauliChannelTable inputs.  Index arrays are bound with .noconvert(): an
+// implicit float -> int64 conversion would truncate in silence.
+using IndexArray  = nb::ndarray<const int64_t, nb::ndim<1>, nb::device::cpu>;
+using QubitPairs  = nb::ndarray<const int64_t, nb::shape<-1, 2>, nb::device::cpu>;
+template <std::size_t N>
+using ProbRows    = nb::ndarray<const double, nb::shape<-1, N>, nb::device::cpu>;
+
+static uint32_t table_index(int64_t v, const char* what) {
+    if (v < 0 || v > int64_t{UINT32_MAX})
+        throw std::invalid_argument(std::string("PauliChannelTable: ") + what + " index "
+                                    + std::to_string(v) + " is outside [0, 2**32)");
+    return static_cast<uint32_t>(v);
+}
+
+static std::vector<uint32_t> table_indices(const IndexArray& a, const char* what) {
+    const auto v = a.view();
+    std::vector<uint32_t> out(v.shape(0));
+    for (std::size_t i = 0; i < out.size(); ++i) out[i] = table_index(v(i), what);
+    return out;
+}
+
+template <std::size_t N, typename T, typename Array>
+static std::vector<std::array<T, N>> table_rows(const Array& a, const char* what) {
+    const auto v = a.view();
+    std::vector<std::array<T, N>> out(v.shape(0));
+    for (std::size_t i = 0; i < out.size(); ++i)
+        for (std::size_t j = 0; j < N; ++j) {
+            if constexpr (std::is_same_v<T, uint32_t>) out[i][j] = table_index(v(i, j), what);
+            else out[i][j] = v(i, j);
+        }
+    return out;
+}
+
+// operator.index(h) as a non-negative 64-bit value, else ValueError; a bool
+// is a TypeError, as it is for an engine's n_shots.
+static uint64_t sampling_index(nb::handle h, const char* what) {
+    if (PyBool_Check(h.ptr()))
+        throw nb::type_error((std::string("SamplingResult: ") + what + " must be an integer, not bool").c_str());
+    nb::object i = nb::steal(PyNumber_Index(h.ptr()));
+    if (!i.is_valid()) throw nb::python_error();
+    int overflow = 0;
+    const long long s = PyLong_AsLongLongAndOverflow(i.ptr(), &overflow);
+    if (overflow < 0 || (overflow == 0 && s < 0))
+        throw std::invalid_argument(std::string("SamplingResult: negative ") + what);
+    if (overflow == 0) return static_cast<uint64_t>(s);
+    const unsigned long long u = PyLong_AsUnsignedLongLong(i.ptr());
+    if (PyErr_Occurred()) {
+        PyErr_Clear();
+        throw std::invalid_argument(std::string("SamplingResult: ") + what
+                                    + " does not fit in 64 bits");
+    }
+    return u;
+}
+
+// One cbit: a bool, a numpy.bool_ (which has no __index__ in NumPy 2), or an
+// integer equal to 0 or 1; nullopt for anything else.
+static std::optional<bool> cbit_value(nb::handle b) {
+    if (PyBool_Check(b.ptr())) return b.ptr() == Py_True;
+    const std::string_view type = Py_TYPE(b.ptr())->tp_name;
+    if (type == "numpy.bool" || type == "numpy.bool_") return PyObject_IsTrue(b.ptr()) == 1;
+    nb::object i = nb::steal(PyNumber_Index(b.ptr()));
+    if (!i.is_valid()) {
+        PyErr_Clear();
+        return std::nullopt;
+    }
+    int overflow = 0;
+    const long long v = PyLong_AsLongLongAndOverflow(i.ptr(), &overflow);
+    if (overflow != 0 || (v != 0 && v != 1)) return std::nullopt;
+    return v == 1;
+}
+
+// The SamplingResult invariants the simulators guarantee, checked for a
+// result built in Python.
+static SamplingResult make_sampling_result(nb::mapping counts, nb::handle shots,
+                                           nb::handle qubits, nb::handle cbits,
+                                           nb::sequence cbit_history) {
+    auto fail = [](const std::string& msg) { throw std::invalid_argument("SamplingResult: " + msg); };
+    const uint64_t n_shots  = sampling_index(shots, "n_shots");
+    const uint64_t n_qubits = sampling_index(qubits, "n_qubits");
+    const uint64_t n_cbits  = sampling_index(cbits, "n_cbits");
+    if (n_shots < 1 || n_shots > INT_MAX) fail("n_shots must lie in [1, 2**31 - 1]");
+    if (n_qubits > 64) fail("n_qubits must lie in [0, 64]");
+    if (n_cbits > INT_MAX) fail("n_cbits must lie in [0, 2**31 - 1]");
+    SamplingResult r;
+    r.n_shots  = static_cast<int>(n_shots);
+    r.n_qubits = static_cast<int>(n_qubits);
+    r.n_cbits  = static_cast<int>(n_cbits);
+    uint64_t total = 0;
+    // Keys, then counts[key]: items() of an arbitrary Mapping need not be pairs.
+    for (nb::handle k : counts.keys()) {
+        nb::object v = nb::steal(PyObject_GetItem(counts.ptr(), k.ptr()));
+        if (!v.is_valid()) throw nb::python_error();
+        const uint64_t key   = sampling_index(k, "key");
+        const uint64_t count = sampling_index(v, "count");
+        if (n_qubits < 64 && (key >> n_qubits))
+            fail("key " + std::to_string(key) + " has bits at or above n_qubits = "
+                 + std::to_string(n_qubits));
+        if (count > static_cast<uint64_t>(INT_MAX)) fail("count above 2**31 - 1");
+        // A zero entry would surface as a 0-probability outcome downstream.
+        if (count != 0) r.counts[key] += static_cast<int>(count);
+        total += count;
+    }
+    if (total != n_shots)
+        fail("counts sum to " + std::to_string(total) + ", not n_shots = "
+             + std::to_string(n_shots));
+    // Rows and bits are counted as iterated, never trusted from __len__.
+    std::size_t index = 0;
+    for (nb::handle row : cbit_history) {
+        const std::string where = "cbit_history row " + std::to_string(index++);
+        if (n_cbits == 0) fail("cbit_history must be empty when n_cbits == 0");
+        const bool text = PyUnicode_Check(row.ptr()) || PyBytes_Check(row.ptr())
+                       || PyByteArray_Check(row.ptr());
+        if (text || !PySequence_Check(row.ptr()))
+            fail(where + " must be a sequence of n_cbits = " + std::to_string(n_cbits)
+                 + " bits");
+        std::vector<bool> bits;
+        bits.reserve(static_cast<std::size_t>(n_cbits));
+        for (nb::handle b : row) {
+            const auto bit = cbit_value(b);
+            if (!bit) fail(where + " holds a value that is not a bool or 0/1");
+            bits.push_back(*bit);
+        }
+        if (bits.size() != n_cbits)
+            fail(where + " has " + std::to_string(bits.size()) + " bits, not n_cbits = "
+                 + std::to_string(n_cbits));
+        r.cbit_history.push_back(std::move(bits));
+    }
+    if (n_cbits > 0 && r.cbit_history.size() != n_shots)
+        fail("cbit_history has " + std::to_string(r.cbit_history.size())
+             + " rows, not n_shots = " + std::to_string(n_shots));
+    return r;
 }
 
 // ── Signatures shown to type checkers ──
@@ -239,7 +375,7 @@ static nb::object block_py_deepcopy(nb::handle self, nb::dict memo) {
 
 // Bump together with EXPECTED_QARPX_ABI in src/qarp/_abi.py — same commit —
 // whenever a binding signature, enum, or class shape changes (§15).
-#define QARPX_ABI_VERSION 17
+#define QARPX_ABI_VERSION 18
 
 NB_MODULE(qarpx, m) {
     qarpx::init_threading();
@@ -1271,6 +1407,22 @@ NB_MODULE(qarpx, m) {
 
     // ── SamplingResult ──
     nb::class_<SamplingResult>(m, "SamplingResult")
+        .def("__init__",
+             [](SamplingResult* self, nb::mapping counts, nb::handle n_shots, nb::handle n_qubits,
+                nb::handle n_cbits, nb::sequence cbit_history) {
+                 new (self) SamplingResult(make_sampling_result(
+                     counts, n_shots, n_qubits, n_cbits, cbit_history));
+             },
+             "counts"_a, "n_shots"_a, "n_qubits"_a, nb::kw_only(), "n_cbits"_a = 0,
+             "cbit_history"_a = nb::tuple(),
+             nb::sig("def __init__(self, counts: collections.abc.Mapping[typing.SupportsIndex, "
+                     "typing.SupportsIndex], n_shots: int, n_qubits: int, *, n_cbits: int = 0, "
+                     "cbit_history: collections.abc.Sequence[collections.abc.Sequence[object]] "
+                     "= ()) -> None"),
+             "A sampling result built outside a simulator.  counts maps LSB outcome "
+             "integers to shot counts summing to n_shots; cbit_history holds n_shots "
+             "rows of n_cbits bits, or nothing when n_cbits == 0.  ValueError on any "
+             "violation; TypeError for a bool n_shots, key or count.")
         .def_ro("n_qubits",     &SamplingResult::n_qubits)
         .def_ro("n_shots",      &SamplingResult::n_shots)
         .def_ro("n_cbits",      &SamplingResult::n_cbits)
@@ -1333,6 +1485,51 @@ NB_MODULE(qarpx, m) {
           "Internal: _commands_digest of each part's commands repeated count "
           "times, in order, without materialising the stream.");
 
+    // ── PauliChannelTable ──
+    nb::class_<PauliChannelTable>(m, "PauliChannelTable",
+        "Per-run Pauli channels on positions of a command list, for "
+        "QarpSimulator.run / batch_run.  Row k fires after commands[command[k]], "
+        "after that command's NoiseModel channel; any active row puts the run on "
+        "the trajectory path.  Built from NumPy arrays: int64 indices, float64 "
+        "probs.  A row cannot follow a Measure or a branch marker, so measurement "
+        "crosstalk goes on a following command or a Barrier.  Combine tables "
+        "with +; len() counts every row.")
+        .def(nb::init<>(), "An empty table.")
+        .def("__init__",
+             [](PauliChannelTable* self, const IndexArray& command, const IndexArray& qubit,
+                const ProbRows<3>& probs) {
+                 new (self) PauliChannelTable(PauliChannelTable::one_qubit(
+                     table_indices(command, "command"), table_indices(qubit, "qubit"),
+                     table_rows<3, double>(probs, "probs")));
+             },
+             "command"_a.noconvert(), "qubit"_a.noconvert(), "probs"_a,
+             "One-qubit rows from NumPy arrays (int64 command and qubit, float64 "
+             "probs of shape (n, 3)): after commands[command[k]], apply X, Y, Z to "
+             "qubit[k] with probabilities probs[k] = (p_x, p_y, p_z).")
+        .def_static("two_qubit",
+             [](const IndexArray& command, const QubitPairs& qubits, const ProbRows<15>& probs) {
+                 return PauliChannelTable::two_qubit(
+                     table_indices(command, "command"),
+                     table_rows<2, uint32_t>(qubits, "qubits"),
+                     table_rows<15, double>(probs, "probs"));
+             },
+             "command"_a.noconvert(), "qubits"_a.noconvert(), "probs"_a,
+             "Two-qubit rows from NumPy arrays (int64 command and qubits of shape "
+             "(n, 2), float64 probs of shape (n, 15)), in PauliChannel2q order: "
+             "probs[k][j] applies Pauli "
+             "(j+1) & 3 to qubits[k][0] and ((j+1) >> 2) & 3 to qubits[k][1], with "
+             "I, X, Y, Z = 0, 1, 2, 3.")
+        .def(nb::self + nb::self, nb::sig("def __add__(self, other: PauliChannelTable, /) "
+                                          "-> PauliChannelTable"))
+        .def("__radd__",
+             [](const PauliChannelTable& t, int other) {
+                 if (other != 0) throw nb::type_error("only 0 + PauliChannelTable is defined");
+                 return t;
+             },
+             nb::sig("def __radd__(self, other: typing.Literal[0], /) -> PauliChannelTable"),
+             "0 + table, so sum(tables) works.")
+        .def("__len__", &PauliChannelTable::size);
+
     // ── QarpSimulator ──
     nb::class_<QarpSimulator>(m, "QarpSimulator")
         .def(nb::init<>())
@@ -1359,22 +1556,33 @@ NB_MODULE(qarpx, m) {
                        const std::vector<Command>& cmds,
                        int n_qubits, int n_shots,
                        std::optional<uint32_t> seed,
-                       std::optional<InitialStateArray> initial_state) {
+                       std::optional<InitialStateArray> initial_state,
+                       const PauliChannelTable* pauli_channels) {
             auto psi = initial_state_to_vector(initial_state);
             nb::gil_scoped_release nogil;
-            return sim.run(cmds, n_qubits, n_shots, seed, std::move(psi));
+            return sim.run(cmds, n_qubits, n_shots, seed, std::move(psi), pauli_channels);
         }, "commands"_a, "n_qubits"_a, "n_shots"_a, "seed"_a = nb::none(),
-           nb::kw_only(), "initial_state"_a = nb::none(),
+           nb::kw_only(), "initial_state"_a = nb::none(), "pauli_channels"_a = nb::none(),
            "initial_state seeds the register with LSB-indexed amplitudes "
-           "(length 2^n_qubits, unit norm within 1e-10) instead of |0...0>.")
+           "(length 2^n_qubits, unit norm within 1e-10) instead of |0...0>.  "
+           "pauli_channels (a PauliChannelTable) is validated against commands.")
         .def("batch_run", [](const QarpSimulator& sim,
                              const std::vector<Command>& cmds,
                              int n_qubits, int n_shots,
                              const std::vector<std::unordered_map<std::string, double>>& param_sets,
-                             std::optional<uint32_t> seed) {
+                             std::optional<uint32_t> seed,
+                             const std::optional<std::vector<PauliChannelTable>>& pauli_channels) {
+            if (pauli_channels && pauli_channels->empty() && !param_sets.empty())
+                throw std::invalid_argument(
+                    "QarpSimulator.batch_run: pauli_channels is empty; pass one table "
+                    "or one per parameter set");
+            std::span<const PauliChannelTable> tables;
+            if (pauli_channels) tables = *pauli_channels;
             nb::gil_scoped_release nogil;
-            return sim.batch_run(cmds, n_qubits, n_shots, param_sets, seed);
-        }, "commands"_a, "n_qubits"_a, "n_shots"_a, "param_sets"_a, "seed"_a = nb::none())
+            return sim.batch_run(cmds, n_qubits, n_shots, param_sets, seed, tables);
+        }, "commands"_a, "n_qubits"_a, "n_shots"_a, "param_sets"_a, "seed"_a = nb::none(),
+           nb::kw_only(), "pauli_channels"_a = nb::none(),
+           "pauli_channels: one PauliChannelTable shared by every set, or one per set.")
         .def("statevector", [](const QarpSimulator& sim,
                                const std::vector<Command>& cmds,
                                int n_qubits,

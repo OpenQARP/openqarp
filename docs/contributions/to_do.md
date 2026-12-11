@@ -53,7 +53,23 @@ a `0.x` minor with whatever else breaks then.
   `delta` stops being HKP's bound, so a public field changes meaning.
   §18 oracles for each.
 
+- **Per-shot seed overlap on the trajectory path.**  A trajectory run seeds
+  shot *s* with `base + s` (`qarp_simulator.cpp:1158`), and `batch_run` seeds
+  set *i* with `seed + i` (`:1261`, mirrored by `QarpEngine._sweep`).  So set
+  *i* + 1 replays set *i*'s per-shot streams shifted by one shot, and noisy
+  `batch_run` sets carry correlated noise.  The circuit stride has the same
+  flaw at scale: `_circuit_seed` steps by 100,003, so circuits of one call
+  share per-shot streams once `n_shots` exceeds 100,003.  Derive per-shot and
+  per-set streams with a hash or `SeedSequence`-style spawn instead of
+  addition.  Every seeded noisy or mid-circuit result changes.
+
 ## Additive, no window needed
+
+- **`py.typed` for `qarp`.**  The wheel ships no `src/qarp/py.typed`, so an
+  extension's own mypy treats `qarp` as untyped and checks nothing against
+  it; `qarpx` already ships its stub as `qarpx-stubs`.  Add the marker, check
+  that it lands in the wheel, and extend the CI probe that types `qarpx`
+  outside the checkout to a `qarp` name.
 
 - **A `CHANGELOG.md` line in the PR checklist.**  Nothing asks a PR for its
   `[Unreleased]` entry: `CONTRIBUTING.md` and the PR template do not mention

@@ -148,6 +148,7 @@ class CudaqEngine(Engine):
             involve no RNG and are seed-independent.
     """
 
+    supported_consumes = frozenset({Consumes.COUNTS, Consumes.AMPLITUDES})
     gradient_methods = frozenset({"default", "parameter-shift", "finite-diff", "spsa"})
 
     def __init__(
@@ -160,6 +161,7 @@ class CudaqEngine(Engine):
         n_shots: Union[int, Shots] = 10_000,
         seed: Optional[int] = None,
     ):
+        super().__init__(seed=seed, n_shots=n_shots)
         if backend not in _BACKEND_NAMES:
             raise ValueError(
                 f"CudaqEngine: unknown backend {backend!r}; choose one of {sorted(_BACKEND_NAMES)}."
@@ -182,9 +184,6 @@ class CudaqEngine(Engine):
         self._sim = sim_cls(cfg)
         # Rebase to the CUDA-Q native gate set (no fusion — see _compile_one).
         self._transpiler = qx.Transpiler(qx.cudaq_gateset())
-        self._n_shots = n_shots
-        self._seed = seed
-        self._primitives: list[Runnable] = []
 
     # ── Template hooks (build()/run() live on the base Engine) ─────────────
 

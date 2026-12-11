@@ -27,8 +27,9 @@ class Sampler(PrimitiveAlgorithm):
             bit values.
         initial_state: Optional LSB-indexed amplitudes seeding the register
             instead of ``|0…0⟩`` (length ``2**n_qubits``, unit norm within
-            ``1e-10`` — ``ValueError`` at run otherwise).  QarpEngine only;
-            other engines raise ``CapabilityError`` at build.  Mutable
+            ``1e-10`` — ``ValueError`` at run otherwise).  Needs an engine
+            with ``supports_initial_state``; others raise ``CapabilityError``
+            at build.  Mutable
             between runs for step → snapshot → re-seed loops.
     """
 
