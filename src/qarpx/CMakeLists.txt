@@ -118,6 +118,7 @@ add_library(qarpx
     src/parallel/thread_pool.cpp
     src/parallel/mpi_utils.cpp
     src/simulator/dense_kernel.cpp
+    src/simulator/diagonal_kernel.cpp
     src/simulator/fusion.cpp
     src/simulator/pauli_expectation.cpp
     src/simulator/program.cpp

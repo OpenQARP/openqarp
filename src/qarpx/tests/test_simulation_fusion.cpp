@@ -10,6 +10,7 @@
 #include "reference_unitary.h"
 
 #include "qarpx/simulator/dense_kernel.h"
+#include "qarpx/simulator/diagonal_kernel.h"
 #include "qarpx/simulator/fusion.h"
 #include "qarpx/simulator/qarp_simulator.h"
 #include "qarpx/transpiler/fusion.h"
@@ -328,6 +329,122 @@ TEST(SimulationFusion, LocalUnitaryMatchesAnalyticGateMatrices) {
         const Mat got = sim.local_unitary(cmd);
         ASSERT_EQ(got.rows(), ref.rows()) << gate_name(cmd.gate);
         EXPECT_LT((ref - got).norm(), kTol) << gate_name(cmd.gate);
+    }
+}
+
+// ── Diagonal blocks and the cost rule ────────────────────────────────────────
+
+namespace {
+
+// A doubly controlled phase written with CP and CX (controls 0 and 1, target 2).
+std::vector<Command> decomposed_ccp(double theta) {
+    return {Command(GateType::CP, 1, 2, Param(theta / 2)), Command(GateType::CX, 0, 1),
+            Command(GateType::CP, 1, 2, Param(-theta / 2)), Command(GateType::CX, 0, 1),
+            Command(GateType::CP, 0, 2, Param(theta / 2))};
+}
+
+void expect_same_state(const std::vector<Command>& fused, const std::vector<Command>& cmds,
+                       uint32_t n) {
+    EXPECT_LT((reference_unitary(fused, n) - reference_unitary(cmds, n)).norm(), kTol);
+}
+
+}  // namespace
+
+TEST(SimulationFusion, ADecomposedControlledPhaseFusesToOneDiagonalBlock) {
+    QarpSimulator sim;
+    const auto cmds  = decomposed_ccp(0.77);
+    const auto fused = fuse_for_simulation(cmds, 3, local_unitary_of(sim));
+    ASSERT_EQ(fused.size(), 1u);
+    ASSERT_EQ(fused[0].gate, GateType::Custom);
+    EXPECT_TRUE(is_diagonal(*fused[0].unitary));
+    expect_same_state(fused, cmds, 3);
+}
+
+TEST(SimulationFusion, OneHadamardKeepsABlockDense) {
+    // Four CYs make the members dearer than one dense pass, so the block stays.
+    QarpSimulator sim;
+    auto cmds = decomposed_ccp(0.77);
+    cmds.insert(cmds.begin() + 2, Command(GateType::H, 2));
+    for (int i = 0; i < 2; ++i) {
+        cmds.emplace_back(GateType::CY, 0, 1);
+        cmds.emplace_back(GateType::CY, 1, 2);
+    }
+    const auto fused = fuse_for_simulation(cmds, 3, local_unitary_of(sim));
+    ASSERT_EQ(fused.size(), 1u);
+    ASSERT_EQ(fused[0].gate, GateType::Custom);
+    EXPECT_FALSE(is_diagonal(*fused[0].unitary));
+    expect_same_state(fused, cmds, 3);
+}
+
+TEST(SimulationFusion, ABlockItsMembersUndercutRunsAsThem) {
+    // H · H on qubit 0 folds away; the two CXs that remain cost less than
+    // one dense 3-qubit pass, so they are emitted instead of the block.
+    QarpSimulator sim;
+    const std::vector<Command> cmds = {Command(GateType::H, 0), Command(GateType::H, 0),
+                                       Command(GateType::CX, 0, 1), Command(GateType::CX, 1, 2)};
+    const auto fused = fuse_for_simulation(cmds, 3, local_unitary_of(sim));
+    ASSERT_EQ(fused.size(), 2u);
+    EXPECT_TRUE(same_command(fused[0], cmds[2]));
+    EXPECT_TRUE(same_command(fused[1], cmds[3]));
+    expect_same_state(fused, cmds, 3);
+}
+
+TEST(SimulationFusion, ShortSingleQubitRunsStayUnfoldedWhenThatIsCheaper) {
+    // T · H folds into one 1-qubit Custom, dearer than the two named gates;
+    // as written the members undercut the dense 2-qubit block.
+    QarpSimulator sim;
+    const std::vector<Command> cmds = {Command(GateType::T, 0), Command(GateType::H, 0),
+                                       Command(GateType::CX, 0, 1)};
+    const auto fused = fuse_for_simulation(cmds, 3, local_unitary_of(sim));
+    ASSERT_EQ(fused.size(), 3u);
+    for (std::size_t i = 0; i < 3; ++i) EXPECT_TRUE(same_command(fused[i], cmds[i]));
+    expect_same_state(fused, cmds, 2);
+}
+
+TEST(SimulationFusion, EveryFusibleGateHasAPrice) {
+    // The test's own list of every GateType is_fusible admits: a block holding
+    // one of each is priced when it is emitted, and an unpriced type throws.
+    // The list below and the seven never-fused types (Barrier, Measure, Reset,
+    // the three branch markers, GPhase) are every GateType.
+    static_assert(static_cast<int>(GateType::NUM_GATE_TYPES) == 47);
+    QarpSimulator sim;
+    std::vector<Command> gates;
+    for (auto g : {GateType::X, GateType::Y, GateType::Z, GateType::H, GateType::S,
+                   GateType::Sdg, GateType::T, GateType::Tdg, GateType::SX, GateType::SXdg,
+                   GateType::Id})
+        gates.emplace_back(g, 0u);
+    for (auto g : {GateType::Rx, GateType::Ry, GateType::Rz, GateType::P})
+        gates.emplace_back(g, 0u, Param(0.3));
+    {
+        Command u(GateType::U, 0u);
+        for (int i = 0; i < 3; ++i) u.params.push_back(Param(0.3));
+        gates.push_back(u);
+    }
+    for (auto g : {GateType::CX, GateType::CY, GateType::CZ, GateType::SWAP, GateType::iSWAP,
+                   GateType::iSWAPdg, GateType::ECR, GateType::CH, GateType::CS, GateType::CSdg,
+                   GateType::CSX, GateType::CSXdg})
+        gates.emplace_back(g, 0u, 1u);
+    for (auto g : {GateType::CRx, GateType::CRy, GateType::CRz, GateType::CP, GateType::RZZ,
+                   GateType::RXX, GateType::RYY})
+        gates.emplace_back(g, 0u, 1u, Param(0.3));
+    {
+        Command cu(GateType::CU, 0u, 1u);
+        for (int i = 0; i < 4; ++i) cu.params.push_back(Param(0.3));
+        gates.push_back(cu);
+    }
+    gates.emplace_back(GateType::CCX, SmallVector<uint32_t, 2>{0u, 1u, 2u});
+    gates.emplace_back(GateType::CSWAP, SmallVector<uint32_t, 2>{0u, 1u, 2u});
+    gates.emplace_back(GateType::MCZ, SmallVector<uint32_t, 2>{0u, 1u});
+    gates.emplace_back(GateType::MCZ, SmallVector<uint32_t, 2>{0u, 1u, 2u});
+    gates.push_back(make_custom_1q(0u));
+
+    for (const auto& g : gates) {
+        // A CX on qubits 0 and 1 joins the gate's block and makes it multi-qubit.
+        const std::vector<Command> cmds = {g, Command(GateType::CX, 0, 1)};
+        std::vector<Command> fused;
+        ASSERT_NO_THROW(fused = fuse_for_simulation(cmds, 3, local_unitary_of(sim)))
+            << gate_name(g.gate);
+        expect_same_state(fused, cmds, 3);
     }
 }
 

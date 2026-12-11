@@ -125,6 +125,61 @@ def test_seeded_results_are_identical_for_every_parallel_threshold(
     )
 
 
+_DIAGONAL_SCRIPT = textwrap.dedent(
+    """
+    import hashlib
+    import numpy as np
+    import qarpx as qx
+    n = 16  # the kernels fork from 2^16 amplitudes
+    G = qx.GateType
+    cmds = [qx.Command(G.H, q) for q in range(n)]
+    for q in range(n - 1):
+        cmds.append(qx.Command(G.CP, q, q + 1, 0.3 + 0.1 * q))
+        cmds.append(qx.Command(G.CRz, q + 1, q, -0.7 + 0.05 * q))
+    # A barrier on every wire flushes the open blocks, so each doubly
+    # controlled phase below folds alone into one diagonal block.
+    cmds += [qx.Command(G.Barrier, q) for q in range(n)]
+    for q in range(0, n - 2, 3):
+        t = 0.9 + q
+        cmds += [qx.Command(G.CP, q + 1, q + 2, t / 2), qx.Command(G.CX, q, q + 1),
+                 qx.Command(G.CP, q + 1, q + 2, -t / 2), qx.Command(G.CX, q, q + 1),
+                 qx.Command(G.CP, q, q + 2, t / 2)]
+    psi = qx.QarpSimulator().statevector(cmds, n)
+    print(hashlib.sha1(np.ascontiguousarray(psi).tobytes()).hexdigest())
+    """
+)
+
+
+def _diagonal_digest(env_extra: dict) -> str:
+    import os
+
+    env = {k: v for k, v in os.environ.items() if k != "QARP_NUM_THREADS"}
+    env.update(env_extra, SKBUILD_EDITABLE_VERBOSE="0")
+    out = subprocess.run(
+        [sys.executable, "-c", _DIAGONAL_SCRIPT],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    return out.stdout.split()[-1]
+
+
+@pytest.fixture(scope="module")
+def default_diagonal_digest():
+    return _diagonal_digest({})
+
+
+@pytest.mark.parametrize("n_threads", ["1", "2", "7"])
+def test_diagonal_kernels_give_the_same_state_for_every_thread_count(
+    n_threads, default_diagonal_digest
+):
+    """The fused stream takes no thread input and the diagonal kernels scale
+    each amplitude once, so the statevector bytes do not depend on the thread
+    count; the 1-thread run is the one the C++ reference rows check."""
+    assert _diagonal_digest({"QARP_NUM_THREADS": n_threads}) == default_diagonal_digest
+
+
 _THRESHOLD_SCRIPT = textwrap.dedent(
     """
     import ctypes

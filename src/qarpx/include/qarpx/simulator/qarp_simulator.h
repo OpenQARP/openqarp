@@ -54,8 +54,9 @@ public:
 
     /// Gate fusion applied before `statevector` / `run` dispatch
     /// (`fuse_for_simulation`): 0 = none, 1 = consecutive single-qubit gates
-    /// only (`fuse_single_qubit_gates`), k ≥ 2 = dense blocks of up to k
-    /// qubits, on registers of at least `fusion_min_qubits` qubits
+    /// only (`fuse_single_qubit_gates`), k ≥ 2 = blocks of up to k qubits,
+    /// each kept where its pass costs less than its gates, on registers of
+    /// at least `fusion_min_qubits` qubits
     /// (narrower ones get the single-qubit pass when k ≥ 1).  Not applied by
     /// `unitary_matrix` (the oracle), the adjoint gradient, or any
     /// noise-active path.  Constructor default:

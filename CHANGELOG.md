@@ -7,6 +7,27 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Structured execution plans the children of a span wider than 10 qubits
+  before deriving the span's own permutation table, and keeps them when they
+  plan to permutations and classical gates.  Classical gates between
+  permutations join the nearest permutation that covers them.  On
+  qlbm-qarp's multi-speed lattice Boltzmann steps with obstacles, building
+  the program drops from 4.5 to 0.1 s at 32x32 and from 17 to 0.08 s with a
+  specular wall, with the same kernels.
+- Deriving a permutation table simulates each distinct sliced stream once and
+  runs the derivation's own loop in parallel instead of each gate: a 32x32
+  wall derives in 3 ms on 14 threads instead of 1.05 s.  Some spans the work
+  bound rejected before now derive.
+- `QarpSimulator` runs `CP`, `CS`, `CSdg` and `CRz` as diagonal kernels, a
+  one-control `MCZ` as `CZ`, and a diagonal fused block as one multiply per
+  amplitude.  Fusion keeps a block only when its pass costs less than its
+  gates, with fixed per-kernel prices, so the fused stream is the same at
+  every thread count.  Amplitudes change by floating-point rounding only.
+  One gate-path step of qlbm-qarp's 64x64 lattice with an obstacle drops
+  from 27.2 to 10.9 s at one thread and from 4.0 to 3.1 s at 14.
+
 ## [0.2.0] - 2026-11-13
 
 ### Added

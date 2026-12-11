@@ -1344,8 +1344,9 @@ NB_MODULE(qarpx, m) {
                      [](const QarpSimulator& s) { return s.fusion_max_qubits(); },
                      [](QarpSimulator& s, std::size_t k) { s.set_fusion_max_qubits(k); },
                      "Gate fusion before statevector/run dispatch: 0 = none, 1 = "
-                     "consecutive single-qubit gates only, k >= 2 = dense blocks of up "
-                     "to k qubits.  Default from QARP_FUSION_MAX_QUBITS (read once per "
+                     "consecutive single-qubit gates only, k >= 2 = blocks of up to k "
+                     "qubits, kept where one pass costs less than their gates.  Default "
+                     "from QARP_FUSION_MAX_QUBITS (read once per "
                      "process) else the built-in default; at most MAX_FUSION_QUBITS.")
         .def_prop_rw("fusion_min_qubits",
                      [](const QarpSimulator& s) { return s.fusion_min_qubits(); },

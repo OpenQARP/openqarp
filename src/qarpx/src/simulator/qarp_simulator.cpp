@@ -3,6 +3,7 @@
 #include "qarpx/parallel/thread_pool.h"
 #include "qarpx/transpiler/decompositions.h"
 #include "qarpx/simulator/dense_kernel.h"
+#include "qarpx/simulator/diagonal_kernel.h"
 #include "qarpx/simulator/fusion.h"
 #include "qarpx/transpiler/fusion.h"
 
@@ -418,12 +419,9 @@ void QarpSimulator::apply_command(const Command&        cmd,
         case GateType::CH:
             single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, H_MAT, s, d);
             break;
-        case GateType::CS:
-            single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, S_MAT, s, d);
-            break;
-        case GateType::CSdg:
-            single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, SDG_MAT, s, d);
-            break;
+        // Diagonal controlled gates: one multiply on the amplitudes they scale.
+        case GateType::CS:   apply_controlled_phase(q0, q1, {0.0, 1.0}, state, dim);  break;
+        case GateType::CSdg: apply_controlled_phase(q0, q1, {0.0, -1.0}, state, dim); break;
         case GateType::CSX:
             single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, SX_MAT, s, d);
             break;
@@ -443,13 +441,14 @@ void QarpSimulator::apply_command(const Command&        cmd,
             break;
         }
         case GateType::CRz: {
-            auto m = rz_matrix(param_val(cmd, 0));
-            single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, m.data(), s, d);
+            const double half = param_val(cmd, 0) / 2.0;
+            apply_controlled_diagonal(q0, q1, std::polar(1.0, -half), std::polar(1.0, half),
+                                      state, dim);
             break;
         }
         case GateType::CP: {
-            auto m = p_matrix(param_val(cmd, 0));
-            single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, m.data(), s, d);
+            const double theta = param_val(cmd, 0);
+            apply_controlled_phase(q0, q1, {std::cos(theta), std::sin(theta)}, state, dim);
             break;
         }
 
@@ -502,6 +501,10 @@ void QarpSimulator::apply_command(const Command&        cmd,
         case GateType::MCZ: {
             if (cmd.qubits.size() < 2)
                 throw std::runtime_error("MCZ requires ≥2 qubits");
+            if (cmd.qubits.size() == 2) {
+                CZ_gate(q0, q1, s, d);
+                break;
+            }
             const UINT n_ctrl = static_cast<UINT>(cmd.qubits.size() - 1);
             std::vector<UINT> controls(n_ctrl);
             std::vector<UINT> ctrl_vals(n_ctrl, 1);
@@ -576,6 +579,12 @@ void QarpSimulator::apply_command(const Command&        cmd,
                     (*cmd.unitary)(1,0), (*cmd.unitary)(1,1),
                 };
                 single_qubit_dense_matrix_gate(q0, mat, s, d);
+                break;
+            }
+            if (is_diagonal(*cmd.unitary)) {
+                std::complex<double> diag[std::size_t{1} << kMaxCustomQubits];
+                for (Eigen::Index l = 0; l < want; ++l) diag[l] = (*cmd.unitary)(l, l);
+                apply_diagonal_block(cmd.qubits.begin(), k, diag, state, dim);
                 break;
             }
             apply_dense_block(cmd.qubits.begin(), k, *cmd.unitary, state, dim);
