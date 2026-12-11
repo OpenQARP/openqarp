@@ -221,6 +221,10 @@ class Engine(ABC):
     # amplitudes (primitive ``initial_state=``); QarpEngine only.
     supports_initial_state: bool = False
 
+    # True iff results carry the end-of-shot classical register
+    # (``SamplingResult.cbit_history``), which ``measured_cbits`` reads.
+    supports_cbit_readout: bool = False
+
     # Populated by every concrete __init__; annotated here so the template
     # methods below type-check against the shared state they orchestrate.
     _seed: Optional[int]
@@ -695,7 +699,7 @@ class Engine(ABC):
         ):
             raise CapabilityError(
                 f"{type(prim).__name__} declares supports_exact=False (no "
-                "meaningful ∞-shot limit); run it with a finite n_shots."
+                "exact readout); run it with a finite n_shots."
             )
         if self._needs_amplitudes(prim, shots_override) and not self.provides_amplitudes:
             raise CapabilityError(
@@ -719,6 +723,13 @@ class Engine(ABC):
                 f"{type(self).__name__} cannot seed its register: state "
                 "injection is a QarpSimulator capability (QarpEngine only).  "
                 "Encode the state as gates instead (SynthesizedStateBlock)."
+            )
+        if prim.measured_cbits is not None and not self.supports_cbit_readout:
+            raise CapabilityError(
+                f"{type(prim).__name__} reads the classical register "
+                f"(measured_cbits), but {type(self).__name__} does not record it: "
+                "classical-register readout is a QarpSimulator capability "
+                "(QarpEngine only).  Read qubits with measured_qubits instead."
             )
 
     def _validate_flat_commands(

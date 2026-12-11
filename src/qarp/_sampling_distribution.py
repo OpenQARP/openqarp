@@ -1,6 +1,7 @@
 """Array-backed sampling distribution — the ``Sampler`` output type.
 
-Keys are LSB-first bit tuples over the measured qubits (§1).  The data lives
+Keys are LSB-first bit tuples over the measured qubits, or over the read cbits
+of the classical register (§1).  The data lives
 in two aligned arrays: ``outcomes``, the packed integers ``Σ_i b_i · 2**i`` of
 the keys in strictly ascending order, and ``probabilities``.  Tuples are built
 only when a caller iterates or looks one up, so wide ``qarp.EXACT``
@@ -97,6 +98,45 @@ def distribution_from_result(result, measured: Sequence[int]) -> "SamplingDistri
     )
 
 
+def distribution_from_cbits(result, cbits: Sequence[int]) -> "SamplingDistribution":
+    """Distribution of the end-of-shot classical register on ``cbits``, normalised
+    by the number of shots.  Key position ``i`` holds cbit ``cbits[i]``.
+
+    ``result`` is a ``qx.SamplingResult``, or anything exposing ``cbit_history``
+    / ``n_cbits`` / ``n_shots``.
+    """
+    cbits = [index(c) for c in cbits]
+    n_cbits = int(result.n_cbits)
+    unrecorded = [c for c in cbits if not 0 <= c < n_cbits]
+    if unrecorded:
+        raise ValueError(
+            f"cbit(s) {unrecorded} are not recorded: the circuit's classical register "
+            f"has {n_cbits} bit(s)"
+        )
+    # The binding converts the whole register on every attribute access.
+    history = result.cbit_history
+    n_shots = len(history)
+    if n_shots == 0:
+        raise ValueError("the result records no shots of the classical register")
+    if n_shots != result.n_shots:
+        raise ValueError(
+            f"the classical register holds {n_shots} shot(s) for a result of "
+            f"{result.n_shots} shot(s)"
+        )
+    width = len(cbits)
+    register = np.asarray(history, dtype=bool).reshape(n_shots, n_cbits)[:, cbits]
+    if width <= _INT64_BITS:
+        packed = (register.astype(np.int64) << np.arange(width, dtype=np.int64)).sum(axis=1)
+    else:
+        packed = np.fromiter(
+            (sum(1 << i for i, b in enumerate(row) if b) for row in register.tolist()),
+            dtype=object,
+            count=n_shots,
+        )
+    keys, counts = np.unique(packed, return_counts=True)
+    return SamplingDistribution._wrap(keys, counts / n_shots, width, n_shots)
+
+
 def _checked_shots(n_shots: Optional[int]) -> Optional[int]:
     if n_shots is None:
         return None
@@ -164,7 +204,7 @@ class SamplingDistribution(Mapping[tuple[int, ...], float]):
         outcomes: Packed integers ``Σ_i b_i · 2**i`` of the keys, strictly
             ascending, each below ``2**n_bits_measured``.
         probabilities: One probability per outcome.
-        n_bits_measured: Bits per key — the number of measured qubits.
+        n_bits_measured: Bits per key — the number of measured bits.
         n_shots: Shots behind a sampled distribution; ``None`` for an exact
             one.  Equality and iteration ignore it.
     """
@@ -281,7 +321,7 @@ class SamplingDistribution(Mapping[tuple[int, ...], float]):
 
     @property
     def n_bits_measured(self) -> int:
-        """Bits per key: the number of measured qubits."""
+        """Bits per key: the number of measured bits."""
         return self._n_bits
 
     @property

@@ -41,6 +41,9 @@ class Runnable(Protocol):
     # None, or LSB-indexed ket-seeding amplitudes (ndarray — typed Any for the
     # same layering reason as operator).
     initial_state: Any
+    # None, or the cbits whose end-of-shot values the result reads instead of
+    # qubits; needs an engine that records the classical register.
+    measured_cbits: Optional[list[int]]
     n_shots: Optional[Union[int, Shots]]
     # The estimator.
     consumes: Consumes

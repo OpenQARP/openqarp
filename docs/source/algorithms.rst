@@ -124,6 +124,29 @@ key tuple, not physical qubits.
     dist.hellinger_fidelity(exact)   # (sum sqrt(p q))**2, qiskit's definition
     exact.sample(1000, seed=0)       # a 1000-shot draw from the exact distribution
 
+Every measurement writes its outcome to a cbit of the classical register; a qubit that is measured, reset and reused
+no longer holds that outcome.  :code:`measured_cbits` reads the register instead of the qubits: the result is the
+distribution of the end-of-shot register on those cbits, key position :math:`i` holding :code:`measured_cbits[i]`.  It
+cannot be combined with :code:`measured_qubits`, needs finite shots, and needs an engine that records the register
+(:code:`QarpEngine`); other engines raise :code:`CapabilityError` at build.
+
+.. code-block:: python
+
+    from qarp.algorithms import Sampler
+    from qarp.blocks import SimpleBlock
+    from qarp.engines import QarpEngine
+
+    circuit = SimpleBlock(1, name="reuse")
+    circuit.x(0)
+    circuit.measure(0, 0)  # writes 1 to cbit 0
+    circuit.reset(0)       # the qubit is |0> again; cbit 0 keeps its value
+    circuit.measure(0, 1)  # writes 0 to cbit 1
+
+    sampler = Sampler(ket=circuit, n_shots=100, measured_cbits=[0, 1])
+    engine = QarpEngine(seed=0)
+    engine.build([sampler])
+    engine.run()[0]        # SamplingDistribution({(1, 0): 1.0})
+
 StateVector
 ^^^^^^^^^^^^
 While statevector simulation is not exactly an algorithm, it does fit the concept of ``PrimitiveAlgorithm`` described before,

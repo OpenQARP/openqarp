@@ -1,11 +1,16 @@
 """``Sampler`` primitive — consumes a :class:`qarp.blocks.AnyBlock` and returns
 a :class:`~qarp.SamplingDistribution`: probabilities normalised by n_shots,
-keyed by LSB-first bit tuples over the measured qubits.
+keyed by LSB-first bit tuples over the measured qubits, or over the read cbits
+of the end-of-shot classical register.
 """
 
-from typing import Optional, Union
+from typing import Optional, Sequence, Union
 
-from ..._sampling_distribution import SamplingDistribution, distribution_from_result
+from ..._sampling_distribution import (
+    SamplingDistribution,
+    distribution_from_cbits,
+    distribution_from_result,
+)
 from ..._types import Shots
 from ...blocks import AnyBlock
 from .primitive_algorithm import PrimitiveAlgorithm
@@ -30,10 +35,17 @@ class Sampler(PrimitiveAlgorithm):
             ``1e-10`` — ``ValueError`` at run otherwise).  QarpEngine only;
             other engines raise ``CapabilityError`` at build.  Mutable
             between runs for step → snapshot → re-seed loops.
+        measured_cbits: Classical bits to read instead of qubits: the result
+            is the distribution of the end-of-shot classical register on
+            these cbits, key position ``i`` holding ``measured_cbits[i]``.
+            ``Reset`` never writes a cbit, so a measured-then-reset qubit is
+            read here.  Finite shots only, on an engine that records the
+            register (QarpEngine); exclusive with ``measured_qubits``.
     """
 
     supported_targets = frozenset({Target.SAMPLING})
     accepts_initial_state = True
+    _measured_cbits: Optional[list[int]] = None
 
     def __init__(
         self,
@@ -41,25 +53,49 @@ class Sampler(PrimitiveAlgorithm):
         n_shots: Optional[Union[int, Shots]] = None,
         measured_qubits: Optional[list[int]] = None,
         initial_state=None,
+        measured_cbits: Optional[Sequence[int]] = None,
     ):
         super().__init__(ket=ket, n_shots=n_shots, target=Target.SAMPLING)
         self.measured_qubits = measured_qubits
+        self.measured_cbits = measured_cbits
+        self._check_readout()
         self.initial_state = initial_state
         self.result: Optional[SamplingDistribution] = None
+
+    @property
+    def measured_cbits(self) -> Optional[list[int]]:
+        return self._measured_cbits
+
+    @measured_cbits.setter
+    def measured_cbits(self, value: Optional[Sequence[int]]) -> None:
+        if value is not None and len(value) == 0:
+            raise ValueError("measured_cbits must name at least one cbit")
+        self._measured_cbits = None if value is None else list(value)
+        # An exact result carries no classical register.
+        self.supports_exact = value is None and type(self).supports_exact
+
+    def _check_readout(self) -> None:
+        if self.measured_qubits is not None and self.measured_cbits is not None:
+            raise ValueError("Sampler reads measured_qubits or measured_cbits, not both.")
 
     def circuits(self) -> list:
         if self.ket is None:
             raise ValueError("Sampler requires a ket Block.")
+        # Both fields are public and assigned after construction by composites.
+        self._check_readout()
         # The ket is itself a Block, so it is this sampler's sole circuit.
         self.n_qubits = self.ket.n_qubits
-        if self.measured_qubits is None:
+        if self.measured_qubits is None and self.measured_cbits is None:
             self.measured_qubits = list(range(self.n_qubits))
         return [self.ket]
 
     def run(self, results: list) -> SamplingDistribution:
         """Marginal of the first result (``qx.SamplingResult``, or the
         duck-typed ``ExactResult`` under ``n_shots=qarp.EXACT``) on
-        ``measured_qubits``."""
+        ``measured_qubits``, or its classical register on ``measured_cbits``."""
         sr = results[0]
-        self.result = distribution_from_result(sr, self.measured_qubits or range(sr.n_qubits))
+        if self.measured_cbits is not None:
+            self.result = distribution_from_cbits(sr, self.measured_cbits)
+        else:
+            self.result = distribution_from_result(sr, self.measured_qubits or range(sr.n_qubits))
         return self.result

@@ -621,7 +621,10 @@ How circuits run.
 - **One result contract.** `QarpSimulator` and `CudaqSimulator` both return the
   same `SamplingResult` (`run` / `batch_run` / `statevector`); sampler keys are LSB bitstrings
   (§1).  `Sampler` (and `PostSelection.apply`) return a `qarp.SamplingDistribution`: a
-  read-only mapping from LSB-first bit tuples over the measured qubits to probabilities,
+  read-only mapping from LSB-first bit tuples over the measured qubits, or, with
+  `measured_cbits`, over those bits of the end-of-shot classical register (key position `i`
+  is cbit `measured_cbits[i]`; `Reset` never writes a cbit; finite shots only, on an engine
+  with `supports_cbit_readout`), to probabilities,
   iterating in ascending order of the packed integer `Σ_i b_i·2^i`, with the aligned read-only
   arrays `outcomes` (those integers) and `probabilities` for bulk access; mid-circuit measurement adds `n_cbits` and `cbit_history` (`[n_shots][n_cbits]`,
   end-of-shot register). An engine that does not consume `device.noise_model` must **raise**
@@ -644,7 +647,8 @@ How circuits run.
   `CapabilityError`. The column factory uses the same gate and
   `montecarlo_available()` probe, including for consumers outside MC.
 - **`CapabilityError` is the engine-capability exception.** An engine that cannot honor a
-  request (true mid-circuit measurement, `initial_state`, `n_shots=EXACT`, device
+  request (true mid-circuit measurement, `initial_state`, classical-register readout,
+  `n_shots=EXACT`, device
   capacity / routing / rebase failures at compile, an undeclared gradient method, …) raises
   `qarp.errors.CapabilityError` — never a bare `ValueError` / `RuntimeError` /
   `NotImplementedError` — so callers handle every capability failure with one except clause
