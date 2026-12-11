@@ -101,6 +101,22 @@ void apply_controlled_powers(const ControlledPowersKernel&        k,
     uint32_t                     max_rest,
     uint32_t                     max_work_log2);
 
+namespace detail {
+
+/// `permutation_table`'s simulated path on a stream already local to
+/// [0, k).  Assignments of the fixed qubits that slice to the same stream
+/// share one simulation; `work`, when given, receives how many ran.  `team`
+/// sizes the derivation's own parallel loop (0 = `configured_thread_count`).
+[[nodiscard]] std::optional<std::vector<uint64_t>> restricted_table(
+    const std::vector<Command>& local,
+    std::size_t                 k,
+    uint32_t                    max_rest,
+    uint32_t                    max_work_log2,
+    uint64_t*                   work = nullptr,
+    unsigned                    team = 0);
+
+}  // namespace detail
+
 /// The 2^k × 2^k unitary `commands` apply to `qubits` (local bit b ↔
 /// `qubits[b]`), global phase included; k ≤ 12.
 [[nodiscard]] Eigen::MatrixXcd local_unitary_of(
