@@ -98,15 +98,13 @@ class _Command:
         cpp_cmd: qx.Command,
         condition: Optional[str] = None,
         condition_bits: Sequence[int] = (),
-        n_qubits: Optional[int] = None,
         cbit_shift: int = 0,
     ):
         self.op = _GateOp(cpp_cmd.gate, cpp_cmd.params)
-        qubits = list(cpp_cmd.qubits)
-        # A barrier without qubits fences the whole register.
-        if not qubits and cpp_cmd.gate == qx.GateType.Barrier and n_qubits:
-            qubits = list(range(n_qubits))
-        self.qubits = [_Qubit(q) for q in qubits]
+        self.qubits = [_Qubit(q) for q in cpp_cmd.qubits]
+        # A barrier without qubits fences the whole register; the adapter
+        # fills its qubits in once the width of the frame is known.
+        self.fences_register = cpp_cmd.gate == qx.GateType.Barrier and not self.qubits
         self.cbits = [b + cbit_shift for b in cpp_cmd.cbits]
         self.condition = condition
         self.condition_bits = list(condition_bits)
@@ -127,9 +125,7 @@ def _condition_text(bits: Sequence[int], values: Sequence[bool], negated: bool =
     return f"not({text})" if negated else text
 
 
-def _wrap_commands(
-    cmds: Sequence[qx.Command], n_qubits: Optional[int] = None, cbit_shift: int = 0
-) -> List[_Command]:
+def _wrap_commands(cmds: Sequence[qx.Command], cbit_shift: int = 0) -> List[_Command]:
     """Wrap a flat command stream, folding its branch markers into conditions.
 
     Every command inside a branch gets the condition of all the branches open
@@ -156,9 +152,7 @@ def _wrap_commands(
                 guards.append((bits, list(cmd.condition_values), False))
             condition = ", ".join(_condition_text(*guard) for guard in guards) or None
             read = [b for bits, _, _ in guards for b in bits]
-            wrapped.append(
-                _Command(cmd, condition, list(dict.fromkeys(read)), n_qubits, cbit_shift)
-            )
+            wrapped.append(_Command(cmd, condition, list(dict.fromkeys(read)), cbit_shift))
     return wrapped
 
 
@@ -367,7 +361,7 @@ class CircuitAdapter:
                 raise ValueError("n_qubits is required when source is a command list")
             self._name = "Circuit"
             self._n_qubits = n_qubits
-            self._wrapped_commands = _wrap_commands(source, n_qubits)
+            self._wrapped_commands = _wrap_commands(source)
         else:
             self._name = source.name
             self._n_qubits = source.n_qubits
@@ -386,6 +380,9 @@ class CircuitAdapter:
             self._n_qubits = max_q + 1
 
         self._qubits = [_Qubit(i) for i in range(self._n_qubits)]
+        for cmd in self._wrapped_commands:
+            if isinstance(cmd, _Command) and cmd.fences_register:
+                cmd.qubits = list(self._qubits)
 
     # ── Wrapping ────────────────────────────────────────────────────────
 
@@ -408,7 +405,7 @@ class CircuitAdapter:
         # blocks (SimpleBlock accumulates commands pre-build; composites need
         # build() before ``commands()``/``flatten()`` carry their content).
         cmds = list(source.flatten()) if built else list(source.commands())
-        return _wrap_commands(cmds, source.n_qubits)
+        return _wrap_commands(cmds)
 
     def _box_children(self, composite):
         """One renderer command per child: a box, a controlled box, or — for
@@ -430,7 +427,7 @@ class CircuitAdapter:
                 shift = cbit_offset
                 cbit_offset += child.n_cbits
             if _is_measure_only(child) or _is_single_qubit_leaf(child):
-                wrapped.extend(_wrap_commands(stream, composite.n_qubits, shift))
+                wrapped.extend(_wrap_commands(stream, shift))
                 continue
             if isinstance(child, qx.ControlledBlock):
                 box = self._wrap_controlled_child(child, self._child_span(child))

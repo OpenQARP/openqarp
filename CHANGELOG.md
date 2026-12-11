@@ -13,7 +13,8 @@ All notable changes to OpenQARP are recorded here. The format follows
   with a gate or a reset after a measurement, or with a qubit measured
   twice, and drew every measurement in the last column.  Measurements are
   now drawn in time order, a reset as the box `|0>` and a barrier as a
-  dashed line.  Gates under a classical condition were drawn as
+  dashed line.  A barrier with no qubits was left out of the plot; it now
+  fences every wire.  Gates under a classical condition were drawn as
   unconditional gates; they are now joined to a classical wire that names
   the condition (`c0=1`), and the measurement that writes the bit points to
   the same wire.

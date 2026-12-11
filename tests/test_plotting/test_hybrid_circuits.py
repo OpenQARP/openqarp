@@ -21,8 +21,10 @@ from qarp.blocks import (
     ComputationalBasisStateBlock,
     ConditionalBlock,
     HEABlock,
+    HnBlock,
     ReadoutBlock,
     SimpleBlock,
+    XnBlock,
 )
 from qarp.plotting import CircuitAdapter, plot
 from qarp.plotting._interactive import build_payload
@@ -237,6 +239,52 @@ def test_a_barrier_without_qubits_fences_every_wire():
     plotter, _ = _drawn(adapter)
     xs = [g.x_position for g in plotter.gates]
     assert xs == sorted(xs) and len(set(xs)) == 3  # the second H waits for the barrier
+
+
+def _fence_segments(ax):
+    """(x, wire) of every dashed vertical segment: one per fenced wire."""
+    return sorted(
+        (round(float(seg[0][0]), 6), round(float(seg[0][1] + seg[-1][1]) / 2))
+        for coll in ax.collections
+        if coll.get_linestyle()[0][1] is not None
+        for seg in coll.get_segments()
+    )
+
+
+def test_a_barrier_without_qubits_fences_wires_added_by_a_later_gate():
+    # X(3) names a wire beyond the two the caller declared.
+    cmds = [qx.Command(qx.GateType.H, 0), _barrier(), qx.Command(qx.GateType.X, 3)]
+    adapter = CircuitAdapter(cmds, n_qubits=2)
+    assert adapter.n_qubits == 4
+    assert [q.idx for q in adapter.get_commands()[1].qubits] == [0, 1, 2, 3]
+
+    plotter, ax = _drawn(adapter)
+    xs = [g.x_position for g in plotter.gates]
+    assert xs == sorted(xs) and len(set(xs)) == 3  # the X waits for the barrier
+    assert len(_fence_segments(ax)) == 4
+
+
+class _BarrierBlock(SimpleBlock):
+    def build_vanilla(self) -> None:
+        self.set_commands([qx.Command()])  # a default command is a barrier with no qubits
+
+
+@pytest.mark.parametrize("decompose_boxes", [True, False])
+def test_a_barrier_block_between_two_layers_is_drawn_between_them(decompose_boxes):
+    barrier = _BarrierBlock(3)
+    barrier.build()
+    circuit = CompositeBlock([HnBlock(3), barrier, XnBlock(3)]).build()
+
+    plotter, ax = _drawn(circuit, decompose_boxes=decompose_boxes)
+    kinds = [g.gate_type for g in plotter.gates]
+    at = kinds.index("Barrier")
+    assert kinds.count("Barrier") == 1 and 0 < at < len(kinds) - 1
+
+    fence_x = plotter.gates[at].x_position
+    assert max(g.x_position for g in plotter.gates[:at]) < fence_x
+    assert fence_x < min(g.x_position for g in plotter.gates[at + 1 :])
+    wires = [wire for _, wire in _fence_segments(ax)]
+    assert len(wires) == 3 and len(set(wires)) == 3
 
 
 # ── Labels fit their boxes ───────────────────────────────────────────────────
