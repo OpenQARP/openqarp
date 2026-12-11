@@ -131,7 +131,12 @@ void PauliChannelTable::validate(const std::vector<Command>& commands, int n_qub
 
 std::vector<std::size_t> PauliChannelTable::offsets(std::size_t n_commands) const {
     std::vector<std::size_t> off(n_commands + 1, 0);
-    for (const auto& row : rows_) ++off[row.command + 1];
+    for (const auto& row : rows_) {
+        if (row.command >= n_commands)
+            throw std::out_of_range(describe(row) + ": command index out of range for "
+                                    + std::to_string(n_commands) + " commands");
+        ++off[row.command + 1];
+    }
     for (std::size_t i = 0; i < n_commands; ++i) off[i + 1] += off[i];
     return off;
 }

@@ -88,20 +88,28 @@ TEST(PauliChannelTable, ValidateChecksEveryRowAgainstTheCommands) {
 }
 
 TEST(PauliChannelTable, RowsFireAfterTheirCommand) {
-    // X then a certain X flip on the same qubit: outcome 0 with certainty.
+    // A certain Z after the first H of H·H reads out as 1; placed before
+    // that H (or after the second) it would leave the outcome 0.
     QarpSimulator sim;
-    const std::vector<Command> cmds{Command(GateType::X, 0u), Command(GateType::H, 1u),
-                                    Command(GateType::H, 1u)};
-    const auto t = PauliChannelTable::one_qubit({0}, {0}, {{1.0, 0, 0}});
-    const auto r = sim.run(cmds, 2, 64, 7u, std::nullopt, &t);
+    const std::vector<Command> hh{Command(GateType::H, 0u), Command(GateType::H, 0u)};
+    const auto t = PauliChannelTable::one_qubit({0}, {0}, {{0, 0, 1.0}});
+    const auto r = sim.run(hh, 1, 64, 7u, std::nullopt, &t);
     ASSERT_EQ(r.counts.size(), 1u);
-    EXPECT_EQ(r.counts.at(0), 64);
+    EXPECT_EQ(r.counts.at(1), 64);
     // Two-qubit row (X on qubits[0], Z on qubits[1]) = p[0b1101 - 1]; the Z
     // between the two H gates on qubit 1 reads out as a flip there.
+    const std::vector<Command> cmds{Command(GateType::X, 0u), Command(GateType::H, 1u),
+                                    Command(GateType::H, 1u)};
     const auto t2 = PauliChannelTable::two_qubit({1}, {{{0, 1}}}, {one_hot(0b1101 - 1)});
     const auto r2 = sim.run(cmds, 2, 64, 7u, std::nullopt, &t2);
     ASSERT_EQ(r2.counts.size(), 1u);
     EXPECT_EQ(r2.counts.at(0b10), 64);
+}
+
+TEST(PauliChannelTable, OffsetsRejectACommandBeyondTheList) {
+    const auto t = PauliChannelTable::one_qubit({4}, {0}, {{0.1, 0, 0}});
+    EXPECT_EQ(t.offsets(5).back(), 1u);
+    EXPECT_THROW((void)t.offsets(4), std::out_of_range);
 }
 
 TEST(PauliChannelTable, BatchRunRejectsAWrongTableCount) {

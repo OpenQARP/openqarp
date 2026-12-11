@@ -7,7 +7,7 @@ that ``import qarp.testing`` stays cheap.
 
 import functools
 import math
-from typing import Callable, Mapping, NoReturn, Optional
+from typing import Any, Callable, Mapping, NoReturn
 
 import numpy as np
 
@@ -25,7 +25,7 @@ _OTHER_SEED = 2_000_000_011
 _THETAS = (0.0, math.pi / 3, math.pi / 2, math.pi)
 _THETA = math.pi / 3
 _N_SIGMA = 5.0
-# The seed checks sample H on this many qubits, which a small device still fits.
+# The seed checks sample H on this many qubits, the widest circuit the kit builds.
 _SEED_WIDTH = 4
 
 # Attributes the base engine and the gradient path write on an engine.
@@ -49,10 +49,14 @@ _CLAUSES = {
 }
 
 
-def _fail(group: str, check: str, detail: str) -> NoReturn:
-    raise AssertionError(
+def _failure(group: str, check: str, detail: str) -> AssertionError:
+    return AssertionError(
         f"check_engine [{group}: {check}] {detail}  (conventions §20: {_CLAUSES[group]})"
     )
+
+
+def _fail(group: str, check: str, detail: str) -> NoReturn:
+    raise _failure(group, check, detail)
 
 
 def _expect(ok: bool, group: str, check: str, detail: str) -> None:
@@ -102,10 +106,12 @@ def _recording_sampler():
     class RecordingSampler(Sampler):
         """A ``Sampler`` keeping every raw result the engine hands it."""
 
-        raw: list = []
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self.raw: list = []
 
         def run(self, results):
-            self.raw = [*self.raw, *results]
+            self.raw.extend(results)
             return super().run(results)
 
     return RecordingSampler
@@ -122,6 +128,16 @@ def _tvd(a: Mapping, b: Mapping) -> float:
     return 0.5 * sum(abs(a.get(k, 0.0) - b.get(k, 0.0)) for k in set(a) | set(b))
 
 
+def _independence_floor(n_shots: int) -> float:
+    """Below this, two samples of H on ``_SEED_WIDTH`` qubits share their randomness.
+
+    Two independent n-shot samples of a uniform K-outcome law lie about
+    sqrt(K / (π n)) apart in total variation, with standard deviation
+    sqrt(0.18 / n); a quarter of the mean is four deviations below it at K = 16.
+    """
+    return min(0.25, 0.25 * math.sqrt(2**_SEED_WIDTH / (math.pi * n_shots)))
+
+
 def _mode(dist: Mapping) -> tuple:
     return max(dist, key=dist.__getitem__)
 
@@ -130,6 +146,7 @@ def _mode(dist: Mapping) -> tuple:
 
 
 def _check_structure(engine: Engine, seed: int) -> None:
+    from ..engines._engine import _checked_n_shots
     from ..engines._gradients import GRADIENT_METHODS
 
     g = "structure"
@@ -140,18 +157,11 @@ def _check_structure(engine: Engine, seed: int) -> None:
         "seed kept",
         f"_seed is {getattr(engine, '_seed', None)!r}, not the {seed} passed to make_engine",
     )
-    shots = getattr(engine, "_n_shots", None)
-    _expect(
-        shots is Shots.EXACT
-        or (
-            isinstance(shots, (int, np.integer))
-            and not isinstance(shots, bool)
-            and bool(shots >= 1)
-        ),
-        g,
-        "default shots",
-        f"_n_shots is {shots!r}, not a positive int or qarp.EXACT",
-    )
+    shots: Any = getattr(engine, "_n_shots", None)
+    try:
+        _checked_n_shots(shots)
+    except (TypeError, ValueError) as exc:
+        _fail(g, "default shots", f"_n_shots: {exc}")
     _expect(getattr(engine, "_primitives", None) == [], g, "no primitives", "_primitives is not []")
     _expect(
         set(engine.supported_consumes) <= set(Consumes),
@@ -165,8 +175,10 @@ def _check_structure(engine: Engine, seed: int) -> None:
         "gradient_methods",
         f"{sorted(engine.gradient_methods)} is not within {list(GRADIENT_METHODS)}",
     )
-    defined = [name for name in RESERVED_ATTRIBUTES if hasattr(type(engine), name)]
-    _expect(not defined, g, "reserved attributes", f"the class defines {defined}")
+    defined = [
+        name for name in RESERVED_ATTRIBUTES if hasattr(type(engine), name) or name in vars(engine)
+    ]
+    _expect(not defined, g, "reserved attributes", f"the engine defines {defined}")
 
 
 def _check_shapes(make_engine, n_shots: int) -> None:
@@ -174,11 +186,6 @@ def _check_shapes(make_engine, n_shots: int) -> None:
 
     g = "shapes"
     engine = make_engine(_SEED)
-    prims = [Sampler(_hadamards(2), n_shots=n_shots), Sampler(_x_on(0), n_shots=n_shots)]
-    engine.build(prims)
-    results = engine.run()
-    _expect(len(results) == 2, g, "run()", f"{len(results)} results for 2 primitives")
-
     probe = _recording_sampler()(_ry(), n_shots=n_shots)
     prims = [probe, Sampler(_x_on(0), n_shots=n_shots)]
     engine.build(prims)
@@ -192,7 +199,7 @@ def _check_shapes(make_engine, n_shots: int) -> None:
         f"shape {[len(row) for row in rows]}, not 3 sets of 2 results",
     )
     _expect(len(probe.raw) == 3, g, "batch_run", f"{len(probe.raw)} raw results for 3 sets")
-    for r, row in zip(probe.raw, rows, strict=False):
+    for r, row in zip(probe.raw, rows, strict=True):
         detail = f"a {type(r).__name__} with n_shots={r.n_shots}, n_qubits={r.n_qubits}"
         _expect(r.n_shots == override, g, "shots override", f"{detail}; batch_run asked {override}")
         _expect(sum(r.counts.values()) == r.n_shots, g, "result counts", detail)
@@ -203,15 +210,23 @@ def _check_shapes(make_engine, n_shots: int) -> None:
             abs(p1 - row[0].get((1,), 0.0)) <= 1e-12, g, "result marginal", f"{detail}, P(1)={p1}"
         )
         _expect(all(len(h) == 0 for h in r.cbit_history), g, "cbit_history", f"{detail}, no cbits")
+    results = engine.run({"theta": 0.3})
+    _expect(len(results) == 2, g, "run()", f"{len(results)} results for 2 primitives")
 
 
-def _check_rejections(make_engine, n_shots: int, skipped: list) -> None:
+def _check_rejections(make_engine, n_shots: int, noiseless: bool, skipped: list) -> None:
     from ..algorithms import PauliAveraging, PauliShadow, Sampler, StateVector
     from ..engines._gradients import GRADIENT_METHODS
     from ..operators import QubitOperator
 
     g = "rejections"
     engine = make_engine(_SEED)
+    _expect(
+        noiseless or not engine.provides_amplitudes,
+        g,
+        "noisy engine",
+        "checked with noiseless=False, but provides_amplitudes is True",
+    )
     if not engine.provides_amplitudes:
         skipped.append(f"{g}: undeclared AMPLITUDES")
         _expect_capability_error(
@@ -290,20 +305,17 @@ def _check_seeds(make_engine, n_shots: int) -> None:
         engine.build([Sampler(_hadamards(_SEED_WIDTH), n_shots=n_shots) for _ in range(copies)])
         return engine.run()
 
-    def sweep(seed: int, sets: list) -> list:
+    def sweep(seed: int, n_sets: int) -> list:
         engine = make_engine(seed)
         prim = Sampler(_hadamards(_SEED_WIDTH), n_shots=n_shots)
         engine.build([prim])
-        return engine.batch_run([prim], sets)
+        return engine.batch_run([prim], [{} for _ in range(n_sets)])
 
-    _expect(sample(_SEED) == sample(_SEED), g, "equal seeds, run()", "the counts differ")
-    sets: list[dict] = [{}, {}, {}]
-    _expect(sweep(_SEED, sets) == sweep(_SEED, sets), g, "equal seeds, batch_run", "differ")
-    # Two independent n-shot samples of a uniform K-outcome law lie about
-    # sqrt(K / (π n)) apart in total variation, with standard deviation
-    # sqrt(0.18 / n); a quarter of the mean is four deviations below it at K = 16.
-    floor = min(0.25, 0.25 * math.sqrt(2**_SEED_WIDTH / (math.pi * n_shots)))
-    tvd = _tvd(sample(_SEED)[0], sample(_OTHER_SEED)[0])
+    floor = _independence_floor(n_shots)
+    base = sample(_SEED)
+    _expect(base == sample(_SEED), g, "equal seeds, run()", "the counts differ")
+    _expect(sweep(_SEED, 3) == sweep(_SEED, 3), g, "equal seeds, batch_run", "the counts differ")
+    tvd = _tvd(base[0], sample(_OTHER_SEED)[0])
     _expect(
         tvd > floor,
         g,
@@ -312,10 +324,15 @@ def _check_seeds(make_engine, n_shots: int) -> None:
         f"variation, below {floor:.4f}",
     )
     twins = sample(_SEED, copies=2)
+    tvd = _tvd(twins[0], twins[1])
     _expect(
-        twins[0] != twins[1], g, "per-circuit seeds", "two identical Samplers drew equal counts"
+        tvd > floor,
+        g,
+        "per-circuit seeds",
+        f"two identical Samplers of one call drew counts {tvd:.4f} apart in total "
+        f"variation, below {floor:.4f}",
     )
-    first, second = (row[0] for row in sweep(_SEED, [{}, {}]))
+    first, second = (row[0] for row in sweep(_SEED, 2))
     _expect(first != second, g, "per-set seeds", "two identical batch_run sets drew equal counts")
 
 
@@ -336,34 +353,51 @@ def _check_reuse(make_engine, n_shots: int) -> None:
     )
 
 
-def _check_order(make_engine, n_shots: int) -> None:
-    """Noise-robust: the most frequent outcome of an X layer, by primitive."""
-    from ..algorithms import Sampler
-
-    engine = make_engine(_SEED)
-    engine.build([Sampler(_x_on(0), n_shots=n_shots), Sampler(_x_on(1), n_shots=n_shots)])
-    modes = [_mode(dist) for dist in engine.run()]
-    _expect(
-        modes == [(1, 0, 0), (0, 1, 0)],
-        "values",
-        "LSB and result order",
-        f"X on qubit 0, then on qubit 1, of 3 gave most frequent outcomes {modes}",
-    )
-
-
-def _check_values(make_engine, n_shots: int, skipped: list) -> None:
+def _check_values(make_engine, n_shots: int, noiseless: bool, skipped: list) -> None:
     from ..algorithms import PauliAveraging, Sampler, StateVector
     from ..operators import QubitOperator
 
     g = "values"
     engine = make_engine(_SEED)
+    engine.build([Sampler(_x_on(0), n_shots=n_shots), Sampler(_x_on(1), n_shots=n_shots)])
+    x0, x1 = engine.run()
+    if noiseless:
+        ok = dict(x0) == {(1, 0, 0): 1.0} and dict(x1) == {(0, 1, 0): 1.0}
+        got = f"{dict(x0)} and {dict(x1)}"
+    else:
+        ok = (_mode(x0), _mode(x1)) == ((1, 0, 0), (0, 1, 0))
+        got = f"most frequent outcomes {_mode(x0)} and {_mode(x1)}"
+    _expect(ok, g, "LSB and result order", f"X on qubit 0, then on qubit 1, of 3 gave {got}")
+
+    # Bound by run(), and odd in θ: a sign error in binding shows.
+    theta = _THETA if noiseless else math.pi / 2
+    ry = Sampler(_ry(), n_shots=n_shots)
+    engine.build([ry, PauliAveraging(operator=QubitOperator("X0"), ket=_ry(), n_shots=n_shots)])
+    dist, x = engine.run({"theta": theta})
+    if not noiseless:
+        _expect(x > 0, g, "run(params)", f"⟨X⟩ on Ry(π/2)|0⟩ is {x:.4f}, not positive")
+        skipped.append(f"{g}: analytic values")
+        return
+    p1 = dist.get((1,), 0.0)
+    _expect(
+        _binomial_ok(p1, math.sin(theta / 2) ** 2, n_shots),
+        g,
+        "run(params)",
+        f"P(1) of Ry(π/3)|0⟩ = {p1}, not sin²(π/6) = 0.25",
+    )
+    sigma = math.cos(theta) / math.sqrt(n_shots)
+    _expect(
+        abs(x - math.sin(theta)) <= _N_SIGMA * sigma,
+        g,
+        "run(params)",
+        f"⟨X⟩ on Ry(π/3)|0⟩ = {x:.4f}, not sin(π/3) = {math.sin(theta):.4f}",
+    )
+
     pa = PauliAveraging(
         operator=QubitOperator("Z0") + 2 * QubitOperator("X0"), ket=_ry(_THETA), n_shots=n_shots
     )
-    prims = [Sampler(_x_on(0), n_shots=n_shots), Sampler(_hadamards(1), n_shots=n_shots), pa]
-    engine.build(prims)
-    x, h, zx = engine.run()
-    _expect(dict(x) == {(1, 0, 0): 1.0}, g, "LSB order", f"X on qubit 0 of 3 gave {dict(x)}")
+    engine.build([Sampler(_hadamards(1), n_shots=n_shots), pa])
+    h, zx = engine.run()
     _expect(_binomial_ok(h.get((1,), 0.0), 0.5, n_shots), g, "H", f"P(1) = {h.get((1,), 0.0)}")
     z, xv = math.cos(_THETA), math.sin(_THETA)
     sigma = math.sqrt((1 - z**2) + 4 * (1 - xv**2)) / math.sqrt(n_shots)
@@ -374,7 +408,6 @@ def _check_values(make_engine, n_shots: int, skipped: list) -> None:
         f"{zx:.4f}, not cos θ + 2 sin θ = {z + 2 * xv:.4f} at θ = π/3",
     )
 
-    ry = Sampler(_ry(), n_shots=n_shots)
     engine.build([ry])
     rows = engine.batch_run([ry], [{"theta": t} for t in _THETAS])
     for t, (dist,) in zip(_THETAS, rows, strict=True):
@@ -387,9 +420,16 @@ def _check_values(make_engine, n_shots: int, skipped: list) -> None:
         )
 
     if engine.provides_amplitudes:
-        exact = Sampler(_x_on(0), n_shots=Shots.EXACT)
-        engine.build([exact])
-        (dist,) = engine.run()
+        engine.build([Sampler(_x_on(0), n_shots=Shots.EXACT)])
+        try:
+            (dist,) = engine.run()
+        except Exception as exc:
+            raise _failure(
+                g,
+                "n_shots=EXACT",
+                f"{type(exc).__name__}: {exc}; an engine with provides_amplitudes True "
+                "serves n_shots=EXACT, else it sets provides_amplitudes False",
+            ) from exc
         _expect(dict(dist) == {(1, 0, 0): 1.0}, g, "n_shots=EXACT", f"gave {dict(dist)}")
     else:
         skipped.append(f"{g}: n_shots=EXACT")
@@ -423,17 +463,26 @@ def _check_values(make_engine, n_shots: int, skipped: list) -> None:
 
 
 def check_engine(
-    make_engine: Callable[[Optional[int]], Engine],
+    make_engine: Callable[[int], Engine],
     *,
     noiseless: bool = True,
     n_shots: int = 4000,
 ) -> tuple[str, ...]:
     """Check an engine against the extension contract (conventions §20).
 
-    ``make_engine(seed)`` returns a fresh engine.  The groups run in order:
-    structure, shapes, rejections, capabilities, seeds, reuse and values.
-    Values are checked by their most frequent outcome when ``noiseless`` is
-    False, and against analytic values at a fixed seed when it is True.
+    ``make_engine(seed)`` returns a fresh engine; one with a device needs at
+    least 4 qubits.  The groups run in order: structure, shapes, rejections,
+    capabilities, seeds, reuse and values.  With ``noiseless`` True, values
+    are compared with analytic values at a fixed seed.  With it False, the
+    engine must report ``provides_amplitudes`` False, and values are checked
+    by their most frequent outcome and their sign.  An exception other than
+    the expected ``CapabilityError`` fails the group it escapes from.
+
+    The per-set seed check requires only that two identical ``batch_run``
+    sets draw different counts: ``QarpEngine.batch_run`` steps each circuit's
+    seed by one per set, which on a trajectory path shifts its per-shot
+    streams by one shot (``docs/contributions/to_do.md``).  An engine with a
+    resource modeler also runs ``check_resource_modeler`` on it.
 
     Returns:
         The checks this engine gave nothing to try, as ``"group: check"``,
@@ -444,15 +493,20 @@ def check_engine(
         AssertionError: naming the failed check and the §20 clause.
     """
     skipped: list[str] = []
-    _check_structure(make_engine(_SEED), _SEED)
-    _check_shapes(make_engine, n_shots)
-    _check_rejections(make_engine, n_shots, skipped)
-    _check_capabilities(make_engine, n_shots, noiseless, skipped)
-    _check_seeds(make_engine, n_shots)
-    _check_reuse(make_engine, n_shots)
-    _check_order(make_engine, n_shots)
-    if noiseless:
-        _check_values(make_engine, n_shots, skipped)
-    else:
-        skipped.append("values: analytic values")
+    groups: list[tuple[str, Callable[[], None]]] = [
+        ("structure", lambda: _check_structure(make_engine(_SEED), _SEED)),
+        ("shapes", lambda: _check_shapes(make_engine, n_shots)),
+        ("rejections", lambda: _check_rejections(make_engine, n_shots, noiseless, skipped)),
+        ("capabilities", lambda: _check_capabilities(make_engine, n_shots, noiseless, skipped)),
+        ("seeds", lambda: _check_seeds(make_engine, n_shots)),
+        ("reuse", lambda: _check_reuse(make_engine, n_shots)),
+        ("values", lambda: _check_values(make_engine, n_shots, noiseless, skipped)),
+    ]
+    for group, run in groups:
+        try:
+            run()
+        except AssertionError:
+            raise
+        except Exception as exc:
+            raise _failure(group, "unexpected error", f"{type(exc).__name__}: {exc}") from exc
     return tuple(skipped)

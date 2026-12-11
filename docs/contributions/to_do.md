@@ -65,6 +65,12 @@ a `0.x` minor with whatever else breaks then.
 
 ## Additive, no window needed
 
+- **`py.typed` for `qarp`.**  The wheel ships no `src/qarp/py.typed`, so an
+  extension's own mypy treats `qarp` as untyped and checks nothing against
+  it; `qarpx` already ships its stub as `qarpx-stubs`.  Add the marker, check
+  that it lands in the wheel, and extend the CI probe that types `qarpx`
+  outside the checkout to a `qarp` name.
+
 - **A `CHANGELOG.md` line in the PR checklist.**  Nothing asks a PR for its
   `[Unreleased]` entry: `CONTRIBUTING.md` and the PR template do not mention
   the changelog, so a feature can merge without one and the release PR

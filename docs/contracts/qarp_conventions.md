@@ -38,7 +38,7 @@ The load-bearing rules in one place; details in the linked sections.
 | **Controllable blocks are phase-exact** — a block's global phase becomes a *relative* phase under control; unitary oracles compare exact equality, not up-to-phase | §13, §18 |
 | **Rebase is total** — output holds only target-set gates + true meta; `Custom` flows through only when the target admits it | §16 |
 | **Resource vectors: `None` is unknown, never `0`**; counted and modeled fields never mix | §19 |
-| **Extensions build on a named stable surface**: `__all__`, the `Engine` hook table, the listed `qarpx` names; core never imports an extension | §20 |
+| **Extensions build on a named stable surface**: `__all__`, the `Engine` hook table, the listed `qarpx` names; nothing in this repository imports an extension, and `qarp` dispatches on declared capabilities | §20 |
 
 ## 1. Endianness
 
@@ -1134,7 +1134,8 @@ that moves out of this repository therefore changes its import path, which is a 
 change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
 `templates/extension/` is a minimal extension to copy.
 
-- **Core never imports, tests or vendors an extension.**  `templates/extension/` is the
+- **Nothing in this repository imports, tests or vendors an extension**: no `qarp` package,
+  `qarp.toolkits` included, and no test.  `templates/extension/` is the
   in-tree example of one, not an extension: it is a §15 consumer tree, tested by
   `tests/test_templates/`.  An extension pins `openqarp~=X.Y.Z` (RELEASING.md
   *Versioning*), which admits the patch releases of one minor series.
@@ -1150,6 +1151,7 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
     `condition_bits`, `is_parametric`), `GateType`, `substitute_all`, `Transpiler`,
     `GateSet` and the named gate sets, `route`, `compile_for_device`,
     `reindex_sampling_result`, `SamplingResult` and its constructor,
+    `Param` (`value`, `is_symbolic`, `is_concrete`), the `QarpSimulator()` constructor and
     `QarpSimulator.run` / `batch_run` / `statevector`, `PauliChannelTable`, `NoiseModel`,
     `Device`.
 - **The engine hooks.**  The underscored names are kept and documented here; renaming them
@@ -1167,7 +1169,7 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
   | `_pre_dispatch_check(prim)` | optional | no-op | Per-call rejection before dispatch. |
   | `_routed()` | override if the engine routes | `False` | `True` when a `layout` can be a non-identity map. |
   | `_host_statevector_simulator(n_qubits)` | optional | `None` | An object whose `statevector(commands, n_qubits)` returns LSB amplitudes of the uncompiled stream in logical order; it also takes `initial_state=` when the engine sets `supports_initial_state`. |
-  | `provides_amplitudes` | property | `True` | `False` for an engine whose noise cannot be switched off.  While true, the engine serves `n_shots=EXACT`. |
+  | `provides_amplitudes` | property | `True` | `False` for an engine that cannot provide exact amplitudes, noisy or sampling-only.  While true, the engine serves `n_shots=EXACT`. |
   | `supported_consumes` | class attribute | `frozenset({COUNTS})` | The `Consumes` members the engine handles. |
   | `supports_initial_state` | class attribute | `False` | Primitives carrying `initial_state` (§14). |
   | `gradient_methods` | class attribute | `frozenset()` | Registry names.  Parameter shift, finite differences and SPSA run through `_sweep`; adjoint also needs `_adjoint_gradients` and amplitudes.  `"default"` resolves to `"adjoint"` when eligible, else to `"parameter-shift"`, which must then be declared. |
@@ -1182,20 +1184,21 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
 - **Changing a hook's signature or meaning is breaking** (a `0.x` minor).  It is listed in
   `CHANGELOG.md` under *Changed*, prefixed "Extension contract:", and the signature test in
   `tests/test_engines/test_extension_contract.py` fails until its pinned table is edited.
-- **Core dispatches on declared capabilities, never on an engine's class.**  The
+- **`qarp` dispatches on declared capabilities, never on an engine's class.**  The
   capabilities are `supports_initial_state`, `provides_amplitudes`, `supported_consumes`,
   `gradient_methods`, `_routed()`, `_host_statevector_simulator` and `resource_modeler()`.
   `_resident_simulator` stays internal, and its base raises `CapabilityError`.
 - **An engine handles only the `Consumes` members it declares.**  `_validate_primitive`
   rejects any other with `CapabilityError`, and a new member is opt-in.
-- **An engine whose noise cannot be switched off reports `provides_amplitudes = False`.**
-  `requires_noiseless` primitives are then rejected whether or not the engine has a
-  `noise_model`.
+- **An engine that cannot provide exact amplitudes, noisy or sampling-only, reports
+  `provides_amplitudes = False`**; it then gives up `n_shots=EXACT` and `requires_noiseless`
+  primitives, whether or not it has a `noise_model`.
 - **Noise attached to compiled commands requires a compile that does not optimise across
   them.**  An optimiser would cancel gates across the noise sites.
 - **Parameter shift assumes the noise does not depend on the shifted parameters.**  An engine
   whose noise does declares only finite differences and SPSA.
-- **Core adds generic hooks only.**  An extension's model lives in the extension.
+- **`qarp` adds generic hooks only.**  An extension's model lives in the extension, never in
+  `qarp` or a toolkit.
 - **Circuit `k` of a call is seeded with `_circuit_seed(ordinal + k)`.**  Seeds below that,
   such as the per-set seeds of a sweep, are the engine's: derive sub-streams with
   `numpy.random.SeedSequence`, not `seed + k`, because a trajectory run seeds shot *s* with

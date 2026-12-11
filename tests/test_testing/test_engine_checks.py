@@ -146,6 +146,56 @@ class _MSBHostSimulator(MinimalEngine):
         return _ReversedStatevector()
 
 
+class _RunDropsParams(MinimalEngine):
+    def _dispatch_one(self, prim, compiled, ordinal, params):
+        return super()._dispatch_one(prim, compiled, ordinal, {})
+
+
+class _NegatedSymbols(MinimalEngine):
+    def _circuit_results(self, compiled, params, ordinal, n_shots):
+        negated = {name: -value for name, value in params.items()}
+        return super()._circuit_results(compiled, negated, ordinal, n_shots)
+
+
+class _NoExactPath(MinimalEngine):
+    def _simulate(self, commands, n_qubits, n_shots, seed):
+        return self._sim.run(commands, n_qubits, n_shots, seed)
+
+
+class _ReservedInstanceAttribute(MinimalEngine):
+    def __init__(self, seed=None, n_shots=10_000):
+        super().__init__(seed=seed, n_shots=n_shots)
+        self._build_generation = 0
+
+
+class _NoisyMinimal(MinimalEngine):
+    """Correct: bit flips after every X, H and Ry, which cannot be switched off."""
+
+    def __init__(self, seed=None, n_shots=10_000):
+        super().__init__(seed=seed, n_shots=n_shots)
+        self._sim = qx.QarpSimulator(
+            qx.make_bit_flip(0.05, [qx.GateType.X, qx.GateType.H, qx.GateType.Ry])
+        )
+
+    @property
+    def provides_amplitudes(self):
+        return False
+
+
+class _NoisyClaimsAmplitudes(_NoisyMinimal):
+    @property
+    def provides_amplitudes(self):
+        return True
+
+
+class _SeedPlusK(_NoisyMinimal):
+    """Circuit k seeded seed + k: on a trajectory path it replays circuit
+    k - 1's per-shot streams shifted by one shot."""
+
+    def _circuit_seed(self, ordinal):
+        return super()._circuit_seed(0) + ordinal
+
+
 class _LostSeed(MinimalEngine):
     def __init__(self, seed=None, n_shots=10_000):
         self._seed = seed
@@ -156,6 +206,10 @@ class _LostSeed(MinimalEngine):
 @pytest.mark.parametrize(
     "engine_cls, group",
     [
+        (_RunDropsParams, "shapes"),
+        (_NegatedSymbols, "values"),
+        (_NoExactPath, "values"),
+        (_ReservedInstanceAttribute, "structure"),
         (_MSB, "values"),
         (_FixedSeed, "seeds"),
         (_OneSeedPerCall, "seeds"),
@@ -171,6 +225,7 @@ class _LostSeed(MinimalEngine):
     ],
 )
 def test_fails_on_broken_engine(engine_cls, group):
+    """Each break violates one analytic value or one stated rule."""
     with pytest.raises(AssertionError) as info:
         check_engine(engine_cls)
     message = str(info.value)
@@ -198,3 +253,20 @@ def test_fails_under_python_dash_o():
         text=True,
     )
     assert out.stdout.startswith("raised") and "[structure:" in out.stdout
+
+
+def test_passes_on_noisy_third_party_engine():
+    assert "values: analytic values" in check_engine(_NoisyMinimal, noiseless=False)
+
+
+@pytest.mark.parametrize(
+    "engine_cls, group", [(_NoisyClaimsAmplitudes, "rejections"), (_SeedPlusK, "seeds")]
+)
+def test_fails_on_broken_noisy_engine(engine_cls, group):
+    with pytest.raises(AssertionError, match=rf"\[{group}:"):
+        check_engine(engine_cls, noiseless=False)
+
+
+def test_missing_exact_path_names_the_remedy():
+    with pytest.raises(AssertionError, match="provides_amplitudes False"):
+        check_engine(_NoExactPath)

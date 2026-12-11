@@ -699,7 +699,13 @@ as stated here.
 - **`SamplingResult` (§2).** `counts` is any `Mapping`.  A zero count is dropped, since
   bincount-style merges produce them.  A `cbit_history` bit is a `bool`, a
   `numpy.bool_` or an integer equal to 0 or 1; a `str` or `bytes` row is a `ValueError`,
-  because read by truthiness `"01"` would become `[True, True]`.
+  because read by truthiness `"01"` would become `[True, True]`.  Counts are read by
+  key, and bits are counted as iterated, never from `items()` pairs or `__len__`.  A
+  `bool` `n_shots`, `n_qubits`, `n_cbits`, key or count is a `TypeError`, as for
+  `Engine.__init__`.
+- **`PauliChannelTable` (§3).** `PauliChannelTable()` is the empty table, and `0 + t`
+  works, so `sum(tables)` works.  `offsets` raises `std::out_of_range` for a row past
+  the command list.  `batch_run` validates each table once, before any set runs.
 - **`batch_run` tables (§3).** An explicit empty `pauli_channels=[]` is a `ValueError`.
   Every table is validated before any set runs, and the error names the set.
 - **Conditioned-command row test.** It is in C++ only: Python builds no conditioned
@@ -719,14 +725,27 @@ as stated here.
   - A result may be wider than the block (a device register); the check reads the
     marginal of the block's qubits.
   - With `noiseless=False`, the noise-robust value checks still run: the most
-    frequent outcome of `X` on qubit 0, and result order across two primitives.
+    frequent outcome of `X` on qubit 0, and result order across two primitives.  An
+    engine that is noisy at check time must report `provides_amplitudes = False`.
+  - `run()` is checked with parameters bound at call time, and one value check is odd
+    in θ (⟨X⟩ = sin θ), so a dropped or negated binding fails.
+  - The two-identical-`Sampler`s check uses the same shot-scaled floor as the
+    different-seeds check, so `seed + k` circuit seeds fail.  The per-set check stays
+    `!=` until the seed note is fixed.
+  - The reserved-name check also reads the instance's attributes.
+  - An exception other than `AssertionError` inside a group is re-raised as that
+    group's failure, naming the clause.
 - **Tests.** The minimal engine lives in `tests/minimal_engine.py`, shared by
   `test_extension_contract.py` and the broken-engine tests.  `test_extension_contract.py`
   runs `check_engine` on it for the analytic rows; the broken-engine tests show the kit
   fails when it should.
 - **`CompiledCircuit`** is exported from `qarp.engines`, so an extension annotates its
   hooks through a public path (§20 lists its fields as stable).
-- **The noiseless hint** ("inherently noisy") is also used by the amplitudes guard.
+- **`provides_amplitudes` (§1, §20).** It is False for any engine that cannot provide
+  exact amplitudes, noisy or sampling-only; such an engine gives up `n_shots=EXACT` and
+  `requires_noiseless` primitives.  The guards' hint says "cannot provide exact
+  amplitudes", and the amplitudes guard uses it too.  Messages name the capability,
+  never `QarpEngine`.
 - **§20 text.**
   - The stable surface is every public name as §15 defines it: a package's `__all__`,
     and, for a public module without one (`qarp.errors`, `operators.models`, …), the
@@ -736,11 +755,20 @@ as stated here.
     `qarp`, so code that moves out of the tree changes its import path, which is a
     breaking change.
   - Per-set seeds below the circuit seed are the engine's.
+  - "Core" is replaced by "nothing in this repository, `qarp.toolkits` and the tests
+    included" for the import rule, and by `qarp` in the other clauses, so the rules hold
+    under any later definition of core.  The guide says domain code meant to move
+    in-tree follows the rules for in-tree domain code.
+  - The stable `qarpx` list adds `Param` (`value`, `is_symbolic`, `is_concrete`) and the
+    `QarpSimulator()` constructor.
 - **Template (§5).**
   - `_dispatch_one` and `_sweep` share one evaluation path, and both derive per-set
     seeds with `SeedSequence`, so `run()` equals set 0 of `batch_run`.
   - The crosstalk table is built once per compiled circuit.
   - `tests/test_templates` also checks that the template's packaging finds its package.
+  - The template's tests assert that the expected skipped checks are among those
+    returned, never the exact tuple, so a patch release that adds a check does not
+    break a copied extension.
 - **Example.** The notebook's engine applies a Z error after each `Rz(θ)` with
   probability κ·|θ|/π.  The rate depends on the angle, so a `NoiseModel` cannot express
   it.  It declares finite differences and SPSA only, because its noise depends on the

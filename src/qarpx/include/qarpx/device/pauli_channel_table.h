@@ -59,8 +59,8 @@ public:
     [[nodiscard]] std::span<const PauliChannelRow> rows() const { return rows_; }
 
     /// CSR offsets over `rows()`: the rows after command i are
-    /// rows()[offsets[i], offsets[i + 1]).  Call after `validate` against a
-    /// list of `n_commands` commands, which bounds every row's command index.
+    /// rows()[offsets[i], offsets[i + 1]).  Throws std::out_of_range when a
+    /// row's command index is not below `n_commands`.
     [[nodiscard]] std::vector<std::size_t> offsets(std::size_t n_commands) const;
 
 private:

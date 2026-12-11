@@ -323,11 +323,15 @@ def test_host_simulator_without_initial_state_rejected():
     """A host statevector lacking initial_state= is what the flag guards."""
     from qarp.errors import CapabilityError
 
+    class _UnseededHost:
+        def statevector(self, commands, n_qubits):
+            return qx.QarpSimulator().statevector(commands, n_qubits)
+
     class _NoSeed(_HostEngine):
         supports_initial_state = False
 
     H = transverse_field_ising((2,), j=1.0, h_x=1.0)
-    engine = _NoSeed(qx.QarpSimulator())
+    engine = _NoSeed(_UnseededHost())
     with pytest.raises(CapabilityError, match="supports_initial_state"):
         QITE(H, ComputationalBasisStateBlock([0, 0]), dtau=0.1, n_steps=5, engine=engine)
 

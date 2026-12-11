@@ -33,6 +33,8 @@ All notable changes to OpenQARP are recorded here. The format follows
   `{COUNTS, AMPLITUDES}`.
 - `Engine.__init__(*, seed=None, n_shots=10_000)`, which a subclass calls
   first.
+- `qarp.engines.CompiledCircuit`, the compiled-circuit record an engine's
+  hooks receive, is exported.
 
 ### Changed
 

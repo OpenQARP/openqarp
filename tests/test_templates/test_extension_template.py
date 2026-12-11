@@ -11,6 +11,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+
 import qarp
 
 TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "extension"
@@ -54,8 +56,7 @@ def test_template_tests_pass():
 
 
 def test_template_package_is_found():
-    from setuptools import find_packages
-
+    find_packages = pytest.importorskip("setuptools").find_packages
     assert find_packages(where=TEMPLATE / "src") == ["qarp_extension_template"]
 
 

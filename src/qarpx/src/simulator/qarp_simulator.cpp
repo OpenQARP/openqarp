@@ -992,6 +992,18 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
                                     const std::optional<std::vector<std::complex<double>>>&
                                                                  initial_state,
                                     const PauliChannelTable*     pauli_channels) const {
+    if (pauli_channels)
+        pauli_channels->validate(commands, n_qubits);
+    return run_validated(commands, n_qubits, n_shots, seed, initial_state, pauli_channels);
+}
+
+SamplingResult QarpSimulator::run_validated(
+    const std::vector<Command>& commands,
+    int                          n_qubits,
+    int                          n_shots,
+    std::optional<uint32_t>      seed,
+    const std::optional<std::vector<std::complex<double>>>& initial_state,
+    const PauliChannelTable*     pauli_channels) const {
     // NOTE: a condition reading a cbit no Measure wrote is *defined* here —
     // the register is zero-initialised, so the condition reads false and the
     // guarded body is skipped.  The simulator deliberately does not reject it:
@@ -1004,8 +1016,6 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
 
     if (initial_state)
         validate_initial_state(*initial_state, dim, "run");
-    if (pauli_channels)
-        pauli_channels->validate(commands, n_qubits);
 
     // An inactive table leaves the run exactly as without one.  Rows index
     // the input list, which the trajectory path walks unfused from 0.
@@ -1297,7 +1307,7 @@ QarpSimulator::batch_run(
         const PauliChannelTable* table =
             pauli_channels.empty() ? nullptr
                                    : &pauli_channels[pauli_channels.size() == 1 ? 0 : i];
-        results.push_back(run(concrete, n_qubits, n_shots, s, std::nullopt, table));
+        results.push_back(run_validated(concrete, n_qubits, n_shots, s, std::nullopt, table));
     }
     return results;
 }

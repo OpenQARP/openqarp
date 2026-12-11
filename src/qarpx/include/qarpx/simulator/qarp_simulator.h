@@ -276,6 +276,15 @@ public:
     }
 
 private:
+    /// `run` with `pauli_channels` already validated against `commands`.
+    [[nodiscard]] SamplingResult run_validated(
+        const std::vector<Command>& commands,
+        int                          n_qubits,
+        int                          n_shots,
+        std::optional<uint32_t>      seed,
+        const std::optional<std::vector<std::complex<double>>>& initial_state,
+        const PauliChannelTable*     pauli_channels) const;
+
     /// The fusion pass the dispatch sites share: `fusion_max_qubits_` and
     /// `fusion_min_qubits_` select none / single-qubit / dense-block fusion.
     [[nodiscard]] std::vector<Command> fuse_for_dispatch(

@@ -771,9 +771,9 @@ class Engine(ABC):
         if prim.initial_state is not None and not self.supports_initial_state:
             raise CapabilityError(
                 f"{type(prim).__name__} carries initial_state, but "
-                f"{type(self).__name__} cannot seed its register: state "
-                "injection is a QarpSimulator capability (QarpEngine only).  "
-                "Encode the state as gates instead (SynthesizedStateBlock)."
+                f"{type(self).__name__} cannot seed its register: it does not "
+                "set supports_initial_state.  Use an engine that does, or encode "
+                "the state as gates (SynthesizedStateBlock)."
             )
 
     def _noise_model_active(self) -> bool:
@@ -786,7 +786,10 @@ class Engine(ABC):
         only when the engine has an active one to disable."""
         if self._noise_model_active():
             return ", or disable the noise model (engine.noise_model.enabled = False)"
-        return f"; {type(self).__name__} is inherently noisy (provides_amplitudes is False)"
+        return (
+            f"; {type(self).__name__} cannot provide exact amplitudes "
+            "(provides_amplitudes is False)"
+        )
 
     def _validate_flat_commands(
         self, prim: Runnable, flat_commands: list, shots_override=None

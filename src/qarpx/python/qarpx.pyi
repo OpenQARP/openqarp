@@ -8,6 +8,7 @@ from typing import (
     Any,
     ClassVar,
     Final,
+    Literal,
     Self,
     SupportsIndex,
     overload
@@ -1531,7 +1532,7 @@ class QASM2Absorber:
 class SamplingResult:
     def __init__(self, counts: Mapping[SupportsIndex, SupportsIndex], n_shots: int, n_qubits: int, *, n_cbits: int = 0, cbit_history: Sequence[Sequence[object]] = ()) -> None:
         """
-        A sampling result built outside a simulator.  counts maps LSB outcome integers to shot counts summing to n_shots; cbit_history holds n_shots rows of n_cbits bits, or nothing when n_cbits == 0.  ValueError on any violation.
+        A sampling result built outside a simulator.  counts maps LSB outcome integers to shot counts summing to n_shots; cbit_history holds n_shots rows of n_cbits bits, or nothing when n_cbits == 0.  ValueError on any violation; TypeError for a bool n_shots, key or count.
         """
 
     @property
@@ -1609,6 +1610,11 @@ class PauliChannelTable:
     Per-run Pauli channels on positions of a command list, for QarpSimulator.run / batch_run.  Row k fires after commands[command[k]], after that command's NoiseModel channel; any active row puts the run on the trajectory path.  Built from NumPy arrays: int64 indices, float64 probs.  A row cannot follow a Measure or a branch marker, so measurement crosstalk goes on a following command or a Barrier.  Combine tables with +; len() counts every row.
     """
 
+    @overload
+    def __init__(self) -> None:
+        """An empty table."""
+
+    @overload
     def __init__(self, command: Annotated[NDArray[numpy.int64], dict(shape=(None,), device='cpu', writable=False)], qubit: Annotated[NDArray[numpy.int64], dict(shape=(None,), device='cpu', writable=False)], probs: Annotated[NDArray[numpy.float64], dict(shape=(None, 3), device='cpu', writable=False)]) -> None:
         """
         One-qubit rows from NumPy arrays (int64 command and qubit, float64 probs of shape (n, 3)): after commands[command[k]], apply X, Y, Z to qubit[k] with probabilities probs[k] = (p_x, p_y, p_z).
@@ -1621,6 +1627,9 @@ class PauliChannelTable:
         """
 
     def __add__(self, other: PauliChannelTable, /) -> PauliChannelTable: ...
+
+    def __radd__(self, other: Literal[0], /) -> PauliChannelTable:
+        """0 + table, so sum(tables) works."""
 
     def __len__(self) -> int: ...
 

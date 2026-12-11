@@ -4,7 +4,8 @@ Extensions
 An extension is a Python package, in its own repository and under its own
 licence, that adds an engine, a noise model, a cost model, blocks or domain code
 (problem builders, encodings) on top of ``openqarp``.  It imports ``qarp`` and
-may import ``qarpx``.  OpenQARP never imports, tests or vendors an extension.
+may import ``qarpx``.  Nothing in the OpenQARP repository, no ``qarp`` package
+and no test, imports, tests or vendors an extension.
 
 An extension installs under its own import name, never under ``qarp``: ``qarp``
 is a regular package with no entry points.  Code that moves out of the
@@ -50,8 +51,9 @@ An extension may rely on:
 - from ``qarpx``: ``Command``, ``GateType``, ``substitute_all``,
   ``Transpiler``, ``GateSet`` and the named gate sets, ``route``,
   ``compile_for_device``, ``reindex_sampling_result``, ``SamplingResult`` and
-  its constructor, ``QarpSimulator.run`` / ``batch_run`` / ``statevector``,
-  ``PauliChannelTable``, ``NoiseModel`` and ``Device``.
+  its constructor, ``Param`` (``value``, ``is_symbolic``, ``is_concrete``), the
+  ``QarpSimulator()`` constructor and ``QarpSimulator.run`` / ``batch_run`` /
+  ``statevector``, ``PauliChannelTable``, ``NoiseModel`` and ``Device``.
 
 Anything else may change in a patch release.  In particular, every underscored
 member of ``Engine`` not named below is internal.
@@ -98,11 +100,11 @@ each primitive, flattens its circuits and calls the engine's hooks.
      - Routing, and a host simulator for algorithm-level statevector paths.
    * - ``provides_amplitudes``
      - property
-     - ``False`` when the engine's noise cannot be switched off.
+     - ``False`` when the engine cannot provide exact amplitudes.
    * - ``supported_consumes``, ``supports_initial_state``,
        ``gradient_methods``
      - class attributes
-     - The capabilities the engine declares.  Core reads these, never the
+     - The capabilities the engine declares.  ``qarp`` reads these, never the
        engine's class.
    * - ``resource_modeler()``
      - optional
@@ -239,15 +241,15 @@ in ``n_qubits`` bits.
 Capabilities
 ^^^^^^^^^^^^
 
-Core decides what an engine can run from what it declares:
+``qarp`` decides what an engine can run from what it declares:
 
 - ``supported_consumes`` defaults to ``{Consumes.COUNTS}``.  A primitive that
   consumes anything else, such as a ``StateVector`` (``AMPLITUDES``), is
   rejected at ``build()`` with ``CapabilityError``.  An engine that declares
   ``AMPLITUDES`` serves it through ``prim.run_from_amplitudes``.
-- ``provides_amplitudes`` is ``False`` for an engine whose noise cannot be
-  switched off.  It then rejects ``n_shots=qarp.EXACT`` and primitives that
-  require a noiseless engine, such as ``PauliShadow``.
+- ``provides_amplitudes`` is ``False`` for an engine that cannot provide exact
+  amplitudes, noisy or sampling-only.  It then rejects ``n_shots=qarp.EXACT`` and primitives that require a
+  noiseless engine, such as ``PauliShadow``.
 - ``gradient_methods`` lists the gradient methods the engine runs.  Parameter
   shift, finite differences and SPSA need nothing beyond ``_sweep``.
   Parameter shift assumes that the noise does not depend on the shifted
@@ -339,8 +341,17 @@ Blocks
 
 An extension defines blocks by subclassing :class:`~qarp.blocks.SimpleBlock`
 or :class:`~qarp.blocks.CompositeBlockBase`, as described on the
-`Blocks <blocks.html>`_ page.  Blocks need nothing beyond the public
+:doc:`blocks` page.  Blocks need nothing beyond the public
 ``qarp.blocks`` surface.
+
+Domain code
+-----------
+
+Domain code, such as problem builders, encodings and result recovery, that may
+later move into OpenQARP follows the rules for in-tree domain code.  It
+returns instances of ``qarp`` block classes built from its own objects instead
+of defining block or algorithm classes, reaches ``qarp`` through public names
+only, and does not import ``qarpx``.
 
 Testing an extension
 --------------------
@@ -362,11 +373,12 @@ with ``make_engine(seed)``.  It checks the engine's structure, result shapes,
 capability rejections, seeding and build reuse.  With ``noiseless=True`` it also
 compares results with analytic values, among them the LSB bit order, a
 ``batch_run`` sweep of ``Ry(θ)`` and a two-group ``PauliAveraging``.  Pass
-``noiseless=False`` for a noisy engine.  ``check_engine`` returns the names of
+``noiseless=False`` for a noisy engine, which must report
+``provides_amplitudes = False``.  ``check_engine`` returns the names of
 the checks it skipped because the engine does not declare what they need, such
-as ``"values: StateVector overlap"`` for an engine without ``AMPLITUDES``.  An
-extension's tests can assert on that tuple, so a change in what is skipped
-fails them.
+as ``"values: StateVector overlap"`` for an engine without ``AMPLITUDES``.  A
+later patch release may add checks, so an extension's tests assert at most that
+the checks they expect to be skipped are among them.
 
 The template
 ------------

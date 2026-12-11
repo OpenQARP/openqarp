@@ -181,7 +181,7 @@ def test_sampling_result_drops_zero_counts():
         ({-1: 1}, 1, 1, {}, "negative key"),
         ({0b100: 1}, 1, 2, {}, "has bits at or above"),
         ({0: 2}, 2, 1, {"n_cbits": 1, "cbit_history": [[1]]}, "1 rows, not n_shots"),
-        ({0: 2}, 2, 1, {"n_cbits": 1, "cbit_history": [[1], [0, 1]]}, "row 1 must be"),
+        ({0: 2}, 2, 1, {"n_cbits": 1, "cbit_history": [[1], [0, 1]]}, "row 1 has 2 bits"),
         ({0: 1}, 1, 1, {"n_cbits": 0, "cbit_history": [[1]]}, "empty when n_cbits == 0"),
     ],
     ids=[
@@ -211,6 +211,45 @@ def test_sampling_result_rejects_non_bit_cbit_history(history):
     """A str row would read as [True, True]; only bools and 0/1 integers are bits."""
     with pytest.raises(ValueError, match="cbit_history row 0"):
         qx.SamplingResult({0: 1}, 1, 1, n_cbits=2, cbit_history=history)
+
+
+class _PairlessItems(dict):
+    """A Mapping whose items() yields 3-lists; the constructor must not read it."""
+
+    def items(self):  # type: ignore[override]
+        return [[1, 2, 3]]
+
+
+class _LyingRow(list):
+    """A row whose __len__ claims more bits than iteration yields."""
+
+    def __len__(self) -> int:
+        return 3
+
+
+def test_sampling_result_reads_counts_by_key_not_items():
+    assert qx.SamplingResult(_PairlessItems({1: 2}), 2, 1).counts == {1: 2}
+
+
+def test_sampling_result_counts_bits_as_iterated():
+    with pytest.raises(ValueError, match="cbit_history row 0 has 1 bits"):
+        qx.SamplingResult({0: 1}, 1, 1, n_cbits=3, cbit_history=[_LyingRow([1])])
+
+
+@pytest.mark.parametrize(
+    "counts, n_shots",
+    [({0: 1}, True), ({True: 1}, 1), ({1: True}, 1)],
+    ids=["n_shots", "key", "count"],
+)
+def test_sampling_result_rejects_bool_integers(counts, n_shots):
+    with pytest.raises(TypeError, match="not bool"):
+        qx.SamplingResult(counts, n_shots, 1)
+
+
+def test_sampling_result_still_accepts_bool_bits():
+    assert qx.SamplingResult({0: 1}, 1, 1, n_cbits=1, cbit_history=[[True]]).cbit_history == [
+        [True]
+    ]
 
 
 def test_constructed_result_feeds_a_primitive():

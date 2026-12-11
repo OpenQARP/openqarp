@@ -141,8 +141,11 @@ static std::vector<std::array<T, N>> table_rows(const Array& a, const char* what
     return out;
 }
 
-// operator.index(h) as a non-negative 64-bit value, else ValueError.
+// operator.index(h) as a non-negative 64-bit value, else ValueError; a bool
+// is a TypeError, as it is for an engine's n_shots.
 static uint64_t sampling_index(nb::handle h, const char* what) {
+    if (PyBool_Check(h.ptr()))
+        throw nb::type_error((std::string("SamplingResult: ") + what + " must be an integer, not bool").c_str());
     nb::object i = nb::steal(PyNumber_Index(h.ptr()));
     if (!i.is_valid()) throw nb::python_error();
     int overflow = 0;
@@ -178,49 +181,46 @@ static std::optional<bool> cbit_value(nb::handle b) {
 
 // The SamplingResult invariants the simulators guarantee, checked for a
 // result built in Python.
-static SamplingResult make_sampling_result(nb::mapping counts, int64_t n_shots,
-                                           int64_t n_qubits, int64_t n_cbits,
+static SamplingResult make_sampling_result(nb::mapping counts, nb::handle shots,
+                                           nb::handle qubits, nb::handle cbits,
                                            nb::sequence cbit_history) {
     auto fail = [](const std::string& msg) { throw std::invalid_argument("SamplingResult: " + msg); };
+    const uint64_t n_shots  = sampling_index(shots, "n_shots");
+    const uint64_t n_qubits = sampling_index(qubits, "n_qubits");
+    const uint64_t n_cbits  = sampling_index(cbits, "n_cbits");
     if (n_shots < 1 || n_shots > INT_MAX) fail("n_shots must lie in [1, 2**31 - 1]");
-    if (n_qubits < 0 || n_qubits > 64) fail("n_qubits must lie in [0, 64]");
-    if (n_cbits < 0 || n_cbits > INT_MAX) fail("n_cbits must lie in [0, 2**31 - 1]");
+    if (n_qubits > 64) fail("n_qubits must lie in [0, 64]");
+    if (n_cbits > INT_MAX) fail("n_cbits must lie in [0, 2**31 - 1]");
     SamplingResult r;
     r.n_shots  = static_cast<int>(n_shots);
     r.n_qubits = static_cast<int>(n_qubits);
     r.n_cbits  = static_cast<int>(n_cbits);
-    int64_t total = 0;
-    for (auto item : counts.items()) {
-        auto kv = nb::borrow<nb::tuple>(item);
-        const uint64_t key   = sampling_index(kv[0], "key");
-        const uint64_t count = sampling_index(kv[1], "count");
+    uint64_t total = 0;
+    // Keys, then counts[key]: items() of an arbitrary Mapping need not be pairs.
+    for (nb::handle k : counts.keys()) {
+        nb::object v = nb::steal(PyObject_GetItem(counts.ptr(), k.ptr()));
+        if (!v.is_valid()) throw nb::python_error();
+        const uint64_t key   = sampling_index(k, "key");
+        const uint64_t count = sampling_index(v, "count");
         if (n_qubits < 64 && (key >> n_qubits))
             fail("key " + std::to_string(key) + " has bits at or above n_qubits = "
                  + std::to_string(n_qubits));
         if (count > static_cast<uint64_t>(INT_MAX)) fail("count above 2**31 - 1");
         // A zero entry would surface as a 0-probability outcome downstream.
         if (count != 0) r.counts[key] += static_cast<int>(count);
-        total += static_cast<int64_t>(count);
+        total += count;
     }
     if (total != n_shots)
         fail("counts sum to " + std::to_string(total) + ", not n_shots = "
              + std::to_string(n_shots));
-    const std::size_t rows = nb::len(cbit_history);
-    if (n_cbits == 0) {
-        if (rows != 0) fail("cbit_history must be empty when n_cbits == 0");
-        return r;
-    }
-    if (rows != static_cast<std::size_t>(n_shots))
-        fail("cbit_history has " + std::to_string(rows) + " rows, not n_shots = "
-             + std::to_string(n_shots));
-    r.cbit_history.reserve(rows);
+    // Rows and bits are counted as iterated, never trusted from __len__.
     std::size_t index = 0;
     for (nb::handle row : cbit_history) {
         const std::string where = "cbit_history row " + std::to_string(index++);
+        if (n_cbits == 0) fail("cbit_history must be empty when n_cbits == 0");
         const bool text = PyUnicode_Check(row.ptr()) || PyBytes_Check(row.ptr())
                        || PyByteArray_Check(row.ptr());
-        if (text || !PySequence_Check(row.ptr())
-                || nb::len(row) != static_cast<std::size_t>(n_cbits))
+        if (text || !PySequence_Check(row.ptr()))
             fail(where + " must be a sequence of n_cbits = " + std::to_string(n_cbits)
                  + " bits");
         std::vector<bool> bits;
@@ -230,8 +230,14 @@ static SamplingResult make_sampling_result(nb::mapping counts, int64_t n_shots,
             if (!bit) fail(where + " holds a value that is not a bool or 0/1");
             bits.push_back(*bit);
         }
+        if (bits.size() != n_cbits)
+            fail(where + " has " + std::to_string(bits.size()) + " bits, not n_cbits = "
+                 + std::to_string(n_cbits));
         r.cbit_history.push_back(std::move(bits));
     }
+    if (n_cbits > 0 && r.cbit_history.size() != n_shots)
+        fail("cbit_history has " + std::to_string(r.cbit_history.size())
+             + " rows, not n_shots = " + std::to_string(n_shots));
     return r;
 }
 
@@ -1402,8 +1408,8 @@ NB_MODULE(qarpx, m) {
     // ── SamplingResult ──
     nb::class_<SamplingResult>(m, "SamplingResult")
         .def("__init__",
-             [](SamplingResult* self, nb::mapping counts, int64_t n_shots, int64_t n_qubits,
-                int64_t n_cbits, nb::sequence cbit_history) {
+             [](SamplingResult* self, nb::mapping counts, nb::handle n_shots, nb::handle n_qubits,
+                nb::handle n_cbits, nb::sequence cbit_history) {
                  new (self) SamplingResult(make_sampling_result(
                      counts, n_shots, n_qubits, n_cbits, cbit_history));
              },
@@ -1416,7 +1422,7 @@ NB_MODULE(qarpx, m) {
              "A sampling result built outside a simulator.  counts maps LSB outcome "
              "integers to shot counts summing to n_shots; cbit_history holds n_shots "
              "rows of n_cbits bits, or nothing when n_cbits == 0.  ValueError on any "
-             "violation.")
+             "violation; TypeError for a bool n_shots, key or count.")
         .def_ro("n_qubits",     &SamplingResult::n_qubits)
         .def_ro("n_shots",      &SamplingResult::n_shots)
         .def_ro("n_cbits",      &SamplingResult::n_cbits)
@@ -1488,6 +1494,7 @@ NB_MODULE(qarpx, m) {
         "probs.  A row cannot follow a Measure or a branch marker, so measurement "
         "crosstalk goes on a following command or a Barrier.  Combine tables "
         "with +; len() counts every row.")
+        .def(nb::init<>(), "An empty table.")
         .def("__init__",
              [](PauliChannelTable* self, const IndexArray& command, const IndexArray& qubit,
                 const ProbRows<3>& probs) {
@@ -1514,6 +1521,13 @@ NB_MODULE(qarpx, m) {
              "I, X, Y, Z = 0, 1, 2, 3.")
         .def(nb::self + nb::self, nb::sig("def __add__(self, other: PauliChannelTable, /) "
                                           "-> PauliChannelTable"))
+        .def("__radd__",
+             [](const PauliChannelTable& t, int other) {
+                 if (other != 0) throw nb::type_error("only 0 + PauliChannelTable is defined");
+                 return t;
+             },
+             nb::sig("def __radd__(self, other: typing.Literal[0], /) -> PauliChannelTable"),
+             "0 + table, so sum(tables) works.")
         .def("__len__", &PauliChannelTable::size);
 
     // ── QarpSimulator ──

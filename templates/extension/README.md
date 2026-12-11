@@ -14,13 +14,17 @@ gate qubit that the gate does not act on.
 ## Start an extension from it
 
 1. Copy `templates/extension/` out of the OpenQARP repository.
-2. Rename the package directory `src/qarp_extension_template/` and the
-   `name` in `pyproject.toml`.
+2. Rename the package directory `src/qarp_extension_template/`, the `name` in
+   `pyproject.toml` and the import in `tests/test_engine.py`.
 3. Replace `LICENSE` with the licence of your extension.
-4. Keep the pin `openqarp~=X.Y.Z`.  It admits every patch release of one minor
-   series, and the extension contract does not change within one.
+4. Pin the OpenQARP release you build on as `openqarp~=X.Y.Z`.  The pin admits
+   the later patch releases of that minor series, within which the extension
+   contract does not change.
 5. Replace the engine with your own and keep `tests/test_engine.py` calling
    `qarp.testing.check_engine` on it.
+6. Add `[tool.ruff]` settings to `pyproject.toml`.  Inside the OpenQARP
+   repository the template is linted by the root configuration; a copy needs
+   its own `line-length` and `[tool.ruff.lint.isort]` `known-first-party`.
 
 ## Install and test
 
@@ -28,6 +32,10 @@ gate qubit that the gate does not act on.
 pip install -e ".[test]"
 pytest
 ```
+
+To develop against an OpenQARP checkout instead of a release, install the
+checkout first and this package with `pip install --no-deps -e .`, so pip does
+not replace the checkout with the pinned release.
 
 `check_engine` runs the conformance checks of the contract: structure, result
 shapes, capability rejections, seeding, build reuse and, for a noiseless

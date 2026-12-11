@@ -65,15 +65,18 @@ def flatten(blocks, n_qubits, n_cbits):
 
 
 def test_row_after_x():
-    """X|0> then the channel: P(1) = 1 - p_x - p_y."""
+    """X|0> then the channel: P(1) = 1 - p_x - p_y.  Pins the probability
+    mapping only; the H·H test pins placement, since every Pauli commutes
+    with X up to phase."""
     px, py, pz = 0.1, 0.05, 0.2
     r = run([qx.Command(G.X, 0)], 1, one_qubit([(0, 0, (px, py, pz))]))
     assert p_bit(r, 0) == pytest.approx(1 - px - py, abs=TOL)
 
 
 def test_row_between_hadamards():
-    """H, channel, H: X is invisible on |+>, Y and Z flip the readout."""
-    px, py, pz = 0.3, 0.1, 0.25
+    """H, channel, H: X is invisible on |+>, Y and Z flip the readout.  A row
+    placed before the first H would give p_x + p_y = 0.15 instead."""
+    px, py, pz = 0.05, 0.1, 0.4
     cmds = [qx.Command(G.H, 0), qx.Command(G.H, 0)]
     r = run(cmds, 1, one_qubit([(0, 0, (px, py, pz))]))
     assert p_bit(r, 0) == pytest.approx(py + pz, abs=TOL)
@@ -101,6 +104,22 @@ def test_row_composes_with_noise_model():
     noise = qx.make_bit_flip(p1, [G.X])
     r = run([qx.Command(G.X, 0)], 1, one_qubit([(0, 0, (p2, 0, 0))]), noise=noise)
     assert 1 - p_bit(r, 0) == pytest.approx(p1 * (1 - p2) + p2 * (1 - p1), abs=TOL)
+
+
+def test_noise_model_channel_fires_before_the_rows():
+    """Full damping on X, then a certain flip: all 1.  Reversed, all 0."""
+    noise = qx.make_amplitude_damping(1.0, [G.X])
+    r = run([qx.Command(G.X, 0)], 1, one_qubit([(0, 0, (1.0, 0, 0))]), noise=noise, n_shots=64)
+    assert r.counts == {1: 64}
+
+
+def test_noise_model_then_rows_statistically():
+    """Damping gamma then a flip p after X|0>: P(1) = (1 - gamma)(1 - p) + gamma p
+    = 0.62; the reverse order would give (1 - p)(1 - gamma) = 0.56."""
+    gamma, p = 0.3, 0.2
+    noise = qx.make_amplitude_damping(gamma, [G.X])
+    r = run([qx.Command(G.X, 0)], 1, one_qubit([(0, 0, (p, 0, 0))]), noise=noise)
+    assert p_bit(r, 0) == pytest.approx((1 - gamma) * (1 - p) + gamma * p, abs=TOL)
 
 
 def test_row_after_reset_is_a_preparation_error():
@@ -342,6 +361,15 @@ def test_batch_run_validates_every_table_before_any_set_runs():
     good, bad = one_qubit([(0, 0, (0.1, 0, 0))]), one_qubit([(5, 0, (0.1, 0, 0))])
     with pytest.raises(ValueError, match=r"^set 1: PauliChannelTable row \(command 5"):
         qx.QarpSimulator().batch_run(cmds, 1, 8, sets, 3, pauli_channels=[good, bad])
+
+
+def test_empty_table_and_sum():
+    """PauliChannelTable() is empty; sum(tables) concatenates."""
+    t = one_qubit([(0, 0, (0.1, 0, 0))])
+    assert len(qx.PauliChannelTable()) == 0
+    assert len(sum([t, t, t])) == 3
+    with pytest.raises(TypeError):
+        1 + t  # type: ignore[operator]
 
 
 # ── Validation ────────────────────────────────────────────────────────────────

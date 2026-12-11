@@ -307,4 +307,4 @@ def test_inherently_noisy_engine_rejects_noiseless_primitive():
     with pytest.raises(CapabilityError, match="noiseless") as info:
         _InherentlyNoisyEngine().build([shadow])
     assert "noise_model" not in str(info.value)
-    assert "inherently noisy" in str(info.value)
+    assert "cannot provide exact amplitudes" in str(info.value)
