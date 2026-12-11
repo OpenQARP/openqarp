@@ -1,11 +1,11 @@
 # Cut the permutation-derivation cost and close the gate-path gap
 
-**Status:** In progress
+**Status:** Landed
 **Author:** Stefano Scali (+ Claude Code)
 **Date:** 2026-12-03
 **Tier:** Structural
 **Branch:** improvement/planning-gate-perf
-**Green-lit:**
+**Green-lit:** none given; the Deviations log is measured against plan blob 6320fe1f2a9ce927592cdcdea7834d3495ef1290 (739f927)
 **Scope:**
 - New: `docs/contributions/planning_gate_perf_plan.md`,
   `tests/test_engines/test_derivation_planning.py`
