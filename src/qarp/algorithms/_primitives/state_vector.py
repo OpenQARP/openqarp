@@ -399,7 +399,7 @@ class StateVector(PrimitiveAlgorithm):
             )
             if self.initial_state is None or not ket_side:
                 return np.asarray(sim.statevector(compiled_circuits[idx], n_qubits))
-            psi = np.ascontiguousarray(self.initial_state, dtype=np.complex128)
+            psi = self.initial_state_at(n_qubits)
             return np.asarray(sim.statevector(compiled_circuits[idx], n_qubits, initial_state=psi))
 
         ket_sv = sv(0)
