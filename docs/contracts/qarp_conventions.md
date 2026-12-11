@@ -672,8 +672,12 @@ How circuits run.
   `accepts_initial_state` **and** the engine sets `supports_initial_state` — both guards live
   in the shared validation path, not in per-engine constructors.
 - **Simulation fusion.** Before dispatching to csim, `QarpSimulator` fuses the command stream
-  into dense `Custom` blocks of at most `fusion_max_qubits` qubits (`fuse_for_simulation`,
-  `simulator/fusion.cpp`; the blocks run on qarpx's own `apply_dense_block` kernel).  It is a
+  into `Custom` blocks of at most `fusion_max_qubits` qubits when a block's pass costs less
+  than its members' passes (`fuse_for_simulation`, `simulator/fusion.cpp`).  A block runs on
+  qarpx's own `apply_dense_block` kernel, or, when its off-diagonal entries are exactly zero,
+  on `apply_diagonal_block`: one multiply per amplitude.  Prices are per kernel kind, fixed,
+  and independent of the thread count; a block whose members cost less is emitted as its
+  members, single-qubit runs folded.  It is a
   greedy wire-front fold: a gate joins an open block when the union fits, the classical
   condition matches, and nothing created after that block has touched any of the gate's wires
   — qubits *and* the cbits it reads or a `Measure` writes — so every per-wire order survives
@@ -693,7 +697,7 @@ How circuits run.
   invalid values ignored like `QARP_NUM_THREADS`), else `DEFAULT_FUSION_QUBITS`.  The
   transpiler's O1 pass is untouched: its `Custom` product stays 1-qubit and a wider `Custom`
   never reaches rebase totality (§16).  Amplitudes differ across widths only by floating-point
-  reassociation, so a seeded run is bit-identical at every width on the pinned fixtures
+  reassociation and the kernel a block runs through, so a seeded run is bit-identical at every width on the pinned fixtures
   (`test_simulation_fusion.py`).
 - **Structured execution.**  `Block.statevector` and `QarpEngine`'s sampling paths (the
   sample-once `run` path and `EXACT` readout, and `batch_run`, which evaluates each set as
@@ -701,8 +705,9 @@ How circuits run.
   than its gates (`src/qarp/_program.py`, `simulator/program.cpp`).  Kernels:
   `Gates` (a verbatim slice of the gate stream, dispatched and fused as above),
   `Permutation` (`|x⟩ → |table[x]⟩` on listed qubits, one gather; adjacent ones compose
-  into one table up to 26 qubits, and two on the same qubits merge across kernels on other
-  qubits, as do two `Dense` kernels), `Dense` (a block's unitary on at most 8 touched qubits,
+  into one table up to 26 qubits, two on the same qubits merge across kernels on other
+  qubits, as do two `Dense` kernels, and classical gates whose nearest permutation kernel
+  on their qubits covers them join it), `Dense` (a block's unitary on at most 8 touched qubits,
   and more than the fusion width in force — fusion covers any other span itself, merging it
   with its neighbours and its own repeats, and a kernel would fence it off)
   and `ControlledPowers` (`U^e_j` on the targets under control `j`).  Every subtree owns a
@@ -712,6 +717,8 @@ How circuits run.
   in place of the node's span and children, a `Repeat` counting as that many applications,
   or as one table raised to the count when its block is a permutation;
   a `ControlledBlock` whose inner is a permutation, lifted by §6.1;
+  for a span wider than 10 qubits and not evaluated on integers, its children, when every
+  kernel they plan to is a permutation or classical gates;
   the span's permutation table, unless a descendant declares (the node is then walked into
   its children, with neither a derivation attempt nor a dense kernel above them) — classical gates (`X, CX, CCX, SWAP, CSWAP`, the `H·MCZ·H`
   that `mcx` emits) evaluated on integers at any width, otherwise derived by restriction: the
