@@ -9,7 +9,9 @@ import numpy as np
 import pytest
 from sympy import Symbol
 
+import qarp
 import qarpx as qx
+from qarp import SamplingDistribution
 from qarp.algorithms import Sampler
 from qarp.blocks import ComputationalBasisStateBlock, IQPEBlock, IQPERoundBlock, SimpleBlock
 from qarp.blocks._primitives.iqpe_block import iqpe_correction
@@ -215,3 +217,37 @@ def test_dynamic_circuit_rejected_by_cudaq():
     block = IQPEBlock(ComputationalBasisStateBlock([1]), _phase_u(0.25), 2)
     with pytest.raises(CapabilityError, match="mid-circuit"):
         CudaqEngine(target="qpp").build([Sampler(ket=block, n_shots=10)])
+
+
+# ── large controlled powers ──────────────────────────────────────────────
+
+
+def _round_p1(power: int, phi: float):
+    block = IQPERoundBlock(ComputationalBasisStateBlock([1]), _phase_u(phi), power)
+    sampler = Sampler(ket=block, n_shots=qarp.EXACT, measured_qubits=[0])
+    eng = QarpEngine()
+    eng.build([sampler])
+    assert "controlled_powers" in eng.kernels(sampler)[0]
+    dist = eng.run()[0]
+    assert isinstance(dist, SamplingDistribution)
+    return sum(dist.values()), dist.get((1,), 0.0)
+
+
+@pytest.mark.parametrize("k", [40, 50, 60, 63])
+def test_large_controlled_power_keeps_probabilities_normalised(k):
+    total, _ = _round_p1(2**k, 0.3)
+    assert total == pytest.approx(1.0, abs=1e-12)
+
+
+def test_large_controlled_power_reads_the_analytic_probability():
+    # 2**40 · (1/2 + 3·2**-43) = 3/8 mod 1, so P(1) = sin²(3π/8); squaring
+    # leaves a phase error of order 2**40 · 1e-16.
+    _, p1 = _round_p1(2**40, 0.5 + 3 * 2.0**-43)
+    assert p1 == pytest.approx(np.sin(3 * pi / 8) ** 2, abs=1e-3)
+
+
+def test_near_identity_unitary_is_not_snapped_under_a_large_power():
+    """P(2π·3·2**-43) is within 1e-10 of the identity, but 2**40 applications
+    turn its phase into 3π/4: the planner must not run it as a permutation."""
+    _, p1 = _round_p1(2**40, 3 * 2.0**-43)
+    assert p1 == pytest.approx(np.sin(3 * pi / 8) ** 2, abs=1e-3)

@@ -730,8 +730,14 @@ How circuits run.
   themselves) are enumerated and tracked, every other command is sliced at their value, and
   the at most 10 remaining qubits are simulated, accepted only when every column is a basis
   state with amplitude 1, both within `1e-10` (phase included, EQ-2) — a span closer than
-  that to a permutation runs as the exact permutation; a `Dense` kernel; its children, where a run
-  of the same single-controlled `C-U` becomes one `ControlledPowers` kernel; else `Gates`.
+  that to a permutation runs as the exact permutation.  A repeat lowered to one table must
+  hold within `1e-10 / count`, but never below 16 machine epsilons (3.6e-15), where refusing
+  would leave a walk per copy, so its snapped error stays within `1e-10` up to a count of
+  about 2.8e4 and within `count · 3.6e-15` beyond; a ladder's `U` must hold within
+  `1e-10 / count` for its largest power, with no floor, else it runs as `ControlledPowers`.
+  A repeat walked copy by copy snaps each copy at `1e-10`; a `Dense` kernel; its children, where a run
+  of the same single-controlled `C-U` becomes one `ControlledPowers` kernel, whose powers
+  stay unitary within 2^8 machine epsilons at any exponent; else `Gates`.
   A daggered node is walked as its children in reverse with each span daggered: a declared
   `classical_action` and a lifted controlled inner give their inverse tables, a ladder's `U`
   is the daggered inner stream, and a `structure()` declaration is not read under a dagger.

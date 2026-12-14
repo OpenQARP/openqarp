@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 # Bump together with QARPX_ABI_VERSION in src/qarpx/python/bindings.cpp —
 # same commit — whenever a binding signature, enum, or class shape changes.
-EXPECTED_QARPX_ABI = 17
+EXPECTED_QARPX_ABI = 18
 
 _REBUILD = (
     "Rebuild it from the repository root, inside your virtualenv:\n"

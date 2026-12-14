@@ -239,7 +239,7 @@ static nb::object block_py_deepcopy(nb::handle self, nb::dict memo) {
 
 // Bump together with EXPECTED_QARPX_ABI in src/qarp/_abi.py — same commit —
 // whenever a binding signature, enum, or class shape changes (§15).
-#define QARPX_ABI_VERSION 17
+#define QARPX_ABI_VERSION 18
 
 NB_MODULE(qarpx, m) {
     qarpx::init_threading();
@@ -1301,18 +1301,20 @@ NB_MODULE(qarpx, m) {
 
     m.def("_permutation_table",
           [](const std::vector<Command>& cmds, std::vector<uint32_t> qubits,
-             uint32_t max_rest, uint32_t max_work_log2)
+             uint32_t max_rest, uint32_t max_work_log2, double tolerance)
               -> std::optional<nb::ndarray<nb::numpy, int64_t, nb::ndim<1>>> {
               std::optional<std::vector<uint64_t>> t;
               {
                   nb::gil_scoped_release nogil;
-                  t = permutation_table(cmds, qubits, max_rest, max_work_log2);
+                  t = permutation_table(cmds, qubits, max_rest, max_work_log2, tolerance);
               }
               if (!t) return std::nullopt;
               return table_to_numpy(std::move(*t));
           }, "commands"_a, "qubits"_a, "max_rest"_a, "max_work_log2"_a,
+          "tolerance"_a = kPermutationTolerance,
           "Internal: the basis permutation commands apply to qubits, exact "
-          "including phase, or None (see program.h permutation_table).");
+          "including phase within tolerance, or None (see program.h permutation_table).");
+    m.attr("_PERMUTATION_TOLERANCE") = kPermutationTolerance;
     m.def("_local_unitary",
           [](const std::vector<Command>& cmds, const std::vector<uint32_t>& qubits) {
               nb::gil_scoped_release nogil;

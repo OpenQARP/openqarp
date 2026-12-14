@@ -16,6 +16,7 @@ from qarp.algorithms import PauliAveraging, Sampler, StateVector
 from qarp.blocks import (
     AnyBlock,
     CompositeBlock,
+    CompositeBlockBase,
     ComputationalBasisStateBlock,
     ConditionalBlock,
     ControlledBlock,
@@ -23,6 +24,7 @@ from qarp.blocks import (
     ModularMultiplicationBlock,
     OrderFindingBlock,
     QPEBlock,
+    Repeat,
     ResetBlock,
     SimpleBlock,
 )
@@ -1330,3 +1332,34 @@ def test_a_second_build_of_the_same_circuit_does_not_replan(monkeypatch):
     engine.build([sampler])
     engine.build([sampler])
     assert len(calls) == 1
+
+
+class _Repeated(CompositeBlockBase):
+    """``block`` declared as one ``Repeat``."""
+
+    def __init__(self, block, count: int):
+        self.block, self.count = block, count
+        self._parts = None
+        super().__init__(n_qubits=block.n_qubits, name="Repeated")
+
+    def structure(self):
+        if self._parts is None:
+            self._parts = [Repeat(self.block, self.count)]
+        return self._parts
+
+    def build_vanilla(self):
+        for _ in range(self.count):
+            self.add_child(self.block)
+
+
+def test_a_rounded_permutation_repeated_many_times_stays_one_table():
+    """H·Z·H is X up to rounding: repeated 2**30 + 1 times it still plans as
+    one permutation (odd count, so |0> goes to |1>), never as a walk per copy."""
+    hzh = SimpleBlock(1, name="HZH")
+    hzh.h(0)
+    hzh.z(0)
+    hzh.h(0)
+    plan = _program.plan_structure(_Repeated(hzh.build(), 2**30 + 1), 1)
+    assert plan is not None and plan.kinds() == ["permutation"]
+    out = qx.QarpSimulator().program_statevector(plan.program(), 1)
+    np.testing.assert_allclose(np.abs(np.asarray(out)) ** 2, [0.0, 1.0], atol=1e-12)

@@ -31,7 +31,7 @@ def _blas_pool_workers() -> int:
 def _configured_thread_count() -> int:
     """Internal: the worker count every qarpx parallel layer uses."""
 
-__abi_version__: int = 17
+__abi_version__: int = 18
 
 __source_dir__: str
 
@@ -1567,10 +1567,12 @@ class Program:
 
     def without_measurements(self) -> Program: ...
 
-def _permutation_table(commands: Sequence[Command], qubits: Sequence[int], max_rest: int, max_work_log2: int) -> Annotated[NDArray[numpy.int64], dict(shape=(None,))] | None:
+def _permutation_table(commands: Sequence[Command], qubits: Sequence[int], max_rest: int, max_work_log2: int, tolerance: float = 1e-10) -> Annotated[NDArray[numpy.int64], dict(shape=(None,))] | None:
     """
-    Internal: the basis permutation commands apply to qubits, exact including phase, or None (see program.h permutation_table).
+    Internal: the basis permutation commands apply to qubits, exact including phase within tolerance, or None (see program.h permutation_table).
     """
+
+_PERMUTATION_TOLERANCE: float = 1e-10
 
 def _local_unitary(commands: Sequence[Command], qubits: Sequence[int]) -> Annotated[NDArray[numpy.complex128], dict(shape=(None, None), order='F')]:
     """Internal: the 2^k x 2^k unitary commands apply to qubits (k <= 12)."""
