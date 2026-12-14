@@ -147,7 +147,9 @@ something else, parked until they are picked up.
 | [`compiled_backend_stubs_plan.md`](compiled_backend_stubs_plan.md) | Ship type stubs for `qarpx` and type-check `qarp` against them |
 | [`extension_contract_plan.md`](extension_contract_plan.md) | Extension contract: documented engine hooks, a per-instruction Pauli hook, a conformance kit and a template |
 | [`lazy_circuit_derivation_plan.md`](lazy_circuit_derivation_plan.md) | Primitives derive circuits lazily; declared structure planned inside `Engine.build`; `Target` below the engine layer |
+| [`molecular_integrals_plan.md`](molecular_integrals_plan.md) | Honor PySCF density fitting and supplied AO integrals; extract active spaces without full-MO tensors |
 | [`openblas_thread_sharing_plan.md`](openblas_thread_sharing_plan.md) | Keep OpenBLAS's idle workers from starving the simulator |
+| [`planning_gate_perf_plan.md`](planning_gate_perf_plan.md) | Derive fewer and cheaper permutation tables; price diagonal gates in the gate path |
 | [`qmc_gpu_plan.md`](qmc_gpu_plan.md) | Persistent GPU Monte Carlo with exact transitions and resident signed evolution |
 | [`qmc_measurement_layouts_plan.md`](qmc_measurement_layouts_plan.md) | Reusable grouped transition layouts and general commuting measurement bases |
 | [`qsci_plan.md`](qsci_plan.md) | Quantum-selected configuration interaction (QSCI / SQD): diagonalize the Hamiltonian in sampled configurations |
