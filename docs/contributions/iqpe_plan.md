@@ -34,9 +34,15 @@
   `docs/source/configuration.rst` (structured-execution paragraph; declared
   in the Deviations log), `CHANGELOG.md`,
   `docs/contributions/README.md` (index row)
-- Untouched: no binding change, so `src/qarpx/python/qarpx.pyi` and the ABI
-  stamp stay as they are (cbit packing is Python); `docs/api/*.rst` are
-  `automodule` pages and need no edit.
+- Added in review (declared in the Deviations log):
+  `src/qarpx/src/simulator/program.cpp`,
+  `src/qarpx/include/qarpx/simulator/program.h`,
+  `src/qarpx/python/bindings.cpp`, `src/qarpx/python/qarpx.pyi`,
+  `src/qarp/_abi.py`, `src/qarp/_program.py`,
+  `src/qarpx/tests/test_program_kernels.cpp`,
+  `tests/test_algorithms/test_composite/test_montecarlo_gpu.py` (pins the
+  ABI number), `tests/test_engines/test_structured_execution.py`
+- Untouched: `docs/api/*.rst` are `automodule` pages and need no edit.
 
 ---
 
@@ -523,3 +529,32 @@ Settled in review (numerics and architecture peer reviews of this plan):
   `qarp_conventions.md` name `IQPE`'s round block next to `QPE` and `DOSQPE`
   as a block that declares its controlled power, so their lists stay
   complete.
+- Review: the controlled-powers kernel built `U^(2^b)` by squaring, which
+  doubled the departure from unitarity each step (probabilities summing to
+  1.02 at 2^50); IQPE's single ancilla made such powers cheap to ask for.
+  A Newton-Schulz polar step, `X(3I - X^H X)/2`, now runs on every eighth
+  square.
+- Review: the planner snapped a span within `1e-10` of a permutation to it
+  even when repeated, so a near-identity `U` raised to a large power lost its
+  phase.  `permutation_table` takes a `tolerance` (binding and stub updated,
+  ABI 18), the planner asks for `1e-10 / count` for a repeated span or a
+  ladder's `U`; a repeat lowered to one table never goes below 16 machine
+  epsilons (so float-rounded permutations such as `H·Z·H` keep their fast
+  path), the ladder refusal has no floor (its alternative, `ControlledPowers`,
+  is exact for a tiny angle), and §14 states the rule and its bound.  A
+  repeat walked copy by copy still snaps each copy at `1e-10`.  The polar
+  step runs every 8 squarings, which keeps the departure from unitarity
+  below 2^8 rounding units at a quarter of the extra cost.
+- Review: `n_bits` is capped at 20 in the dynamic mode (the circuit holds
+  `2^m - 1` controlled applications) and at 52 in the loop (float64 phase
+  precision); `IQPERoundBlock.power` at `2^64 - 1` (the kernel's exponent).
+- Review: a dynamic `run()` raises when another algorithm has built on the
+  engine since `build()`; `n_shots < 1` raises at `build()` and an empty
+  round raises in `run()`.
+- Review: `Sampler.measured_cbits` validates on assignment (ordered,
+  non-negative integer indices, no bools), `Sampler.run()` repeats the
+  exclusivity check and its message says to clear `measured_qubits`, and the
+  engine reads `measured_cbits` with `getattr` so a duck-typed `Runnable`
+  without it still builds.
+- Review: the docs state the odd-`n_shots` advice, how one wrong early vote
+  propagates, the loop rebuilding the engine every round, and both caps.

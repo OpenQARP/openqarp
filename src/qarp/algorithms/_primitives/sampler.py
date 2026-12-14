@@ -4,6 +4,7 @@ keyed by LSB-first bit tuples over the measured qubits, or over the read cbits
 of the end-of-shot classical register.
 """
 
+import operator
 from typing import Optional, Sequence, Union
 
 from ..._sampling_distribution import (
@@ -15,6 +16,15 @@ from ..._types import Shots
 from ...blocks import AnyBlock
 from .primitive_algorithm import PrimitiveAlgorithm
 from .target import Target
+
+
+def _cbit_index(cbit) -> int:
+    if isinstance(cbit, bool):
+        raise TypeError(f"measured_cbits takes cbit indices, got {cbit!r}")
+    index = operator.index(cbit)
+    if index < 0:
+        raise ValueError(f"measured_cbits takes non-negative cbit indices, got {index}")
+    return index
 
 
 class Sampler(PrimitiveAlgorithm):
@@ -68,15 +78,23 @@ class Sampler(PrimitiveAlgorithm):
 
     @measured_cbits.setter
     def measured_cbits(self, value: Optional[Sequence[int]]) -> None:
-        if value is not None and len(value) == 0:
-            raise ValueError("measured_cbits must name at least one cbit")
-        self._measured_cbits = None if value is None else list(value)
+        if value is not None:
+            # Key position i is cbit value[i], so the order must be the caller's.
+            if isinstance(value, (set, frozenset)):
+                raise TypeError("measured_cbits must be ordered, not a set")
+            value = [_cbit_index(c) for c in value]
+            if not value:
+                raise ValueError("measured_cbits must name at least one cbit")
+        self._measured_cbits = value
         # An exact result carries no classical register.
         self.supports_exact = value is None and type(self).supports_exact
 
     def _check_readout(self) -> None:
         if self.measured_qubits is not None and self.measured_cbits is not None:
-            raise ValueError("Sampler reads measured_qubits or measured_cbits, not both.")
+            raise ValueError(
+                "Sampler reads measured_qubits or measured_cbits, not both; a build "
+                "fills measured_qubits with every qubit, so set it to None to read cbits."
+            )
 
     def circuits(self) -> list:
         if self.ket is None:
@@ -94,6 +112,7 @@ class Sampler(PrimitiveAlgorithm):
         duck-typed ``ExactResult`` under ``n_shots=qarp.EXACT``) on
         ``measured_qubits``, or its classical register on ``measured_cbits``."""
         sr = results[0]
+        self._check_readout()
         if self.measured_cbits is not None:
             self.result = distribution_from_cbits(sr, self.measured_cbits)
         else:

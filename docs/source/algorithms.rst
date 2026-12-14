@@ -1212,8 +1212,13 @@ QPE needs :math:`n + m`.
 
 - **Classical loop** (the default).  Each round is its own circuit, built in :code:`run()` from the outcomes of the
   rounds before it, and its bit is the majority vote over that round's shots.  :code:`n_shots` is per round, so a run
-  takes :math:`m \cdot n_\mathrm{shots}` shots.  It runs on every engine and supports :code:`n_shots=qarp.EXACT`, under
-  which an eigenstate gives the grid point nearest :math:`\phi`.  On a :code:`QarpEngine` without a device a round runs
+  takes :math:`m \cdot n_\mathrm{shots}` shots; an odd :code:`n_shots` avoids tied votes, and a wrong vote in an early
+  round corrupts every later bit.  It runs on every engine and supports :code:`n_shots=qarp.EXACT`, under which an
+  eigenstate gives the grid point nearest :math:`\phi`.  It reads at most 52 bits, the precision of a float64 phase.
+  :code:`run()` rebuilds the engine every round, so build any other algorithm sharing the engine after it.  Many bits
+  stay cheap only where each controlled power runs as one kernel: a :code:`QarpEngine` without a device, with
+  :code:`structured` on, a bound unitary on at most 12 qubits.  Elsewhere the power is built gate by gate, and the cost
+  doubles with every bit.  On a :code:`QarpEngine` without a device a round runs
   its controlled power as one kernel instead of building the ladder, when that is cheaper (see *Structured execution* on
   the configuration page).
 - **Dynamic circuit** (:code:`dynamic=True`).  One :code:`IQPEBlock`: the ancilla is measured into a cbit, reset and
@@ -1221,7 +1226,9 @@ QPE needs :math:`n + m`.
   shot distribution over labels is that of textbook QPE (the semiclassical inverse QFT of Griffiths and Niu, Phys. Rev.
   Lett. 76, 3228 (1996)); the estimate is the most frequent label.  It needs finite shots and an engine that records
   the classical register (:code:`QarpEngine`).  Every shot replays the circuit after its first measurement, about
-  :math:`n_\mathrm{shots}\,(2^{m-1} - 1)` controlled-:math:`U` applications beyond the first round.
+  :math:`n_\mathrm{shots}\,(2^{m-1} - 1)` controlled-:math:`U` applications beyond the first round.  The circuit holds
+  :math:`2^m - 1` controlled applications, so it is limited to 20 bits.  :code:`run()` raises if another algorithm has
+  been built on the engine since :code:`build()`.
 
 The two ways differ on a probe that is not an eigenstate.  The dynamic circuit collapses the system register as it
 goes, so each shot reads one eigenphase with its overlap weight, as QPE does.  The classical loop prepares the probe

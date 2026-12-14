@@ -205,3 +205,21 @@ def test_unrecorded_cbit_rejected():
 def test_empty_cbit_list_rejected():
     with pytest.raises(ValueError, match="at least one cbit"):
         Sampler(ket=_register_110(), measured_cbits=[])
+
+
+@pytest.mark.parametrize(
+    "cbits, error",
+    [([True], TypeError), ({0, 1}, TypeError), ([0.0], TypeError), ([-1], ValueError)],
+)
+def test_malformed_cbits_rejected_on_assignment(cbits, error):
+    with pytest.raises(error):
+        Sampler(ket=_register_110(), measured_cbits=cbits)
+
+
+def test_cbits_assigned_after_build_without_rebuild_rejected_at_run():
+    sampler = Sampler(ket=_register_110(), n_shots=10)
+    eng = QarpEngine(seed=0)
+    eng.build([sampler])
+    sampler.measured_cbits = [0]
+    with pytest.raises(ValueError, match="set it to None"):
+        eng.run()

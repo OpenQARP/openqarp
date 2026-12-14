@@ -317,7 +317,8 @@ a :code:`QarpEngine` without a device runs it as one kernel when that is cheaper
 ``IQPEBlock`` is the whole dynamic circuit for ``n_bits`` bits: the probe once, then per round ``H``, the controlled
 unitary ``2**(n_bits-1-r)`` times, a phase gate :math:`P(-\pi/2^{r-s})` conditioned on each earlier cbit ``s``,
 ``H``, and a measurement of the ancilla into cbit ``r``, with a reset between rounds.  The classical register read
-least significant bit first is the phase label.  Sample it with ``Sampler(measured_cbits=...)``.
+least significant bit first is the phase label.  Sample it with ``Sampler(measured_cbits=...)``.  ``n_bits`` is at
+most 20, since the circuit holds ``2**n_bits - 1`` controlled applications.
 
 .. code-block:: python
 

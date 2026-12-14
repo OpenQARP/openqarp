@@ -41,9 +41,14 @@ class IQPE(CompositeAlgorithm):
     exact tie).  Every round prepares the probe afresh, so its
     bit is a vote over the probe's eigenphases weighted by their overlaps: the
     probe must be an eigenstate of ``U``, or overlap one dominantly, or the
-    estimate can lie far from every eigenphase.  The rounds are compiled in
-    ``run()``, so an engine capability error surfaces there.  Results:
-    ``bits``, ``round_distributions``, ``round_probabilities``.
+    estimate can lie far from every eigenphase.  A wrong vote in an early
+    round corrupts every later bit, so the error is not bounded by that bit's
+    weight; an odd ``n_shots`` avoids ties.  The rounds are compiled in
+    ``run()``, which rebuilds the engine every round and so replaces anything
+    built on it before.  At most 52 bits, the precision of a float64 phase;
+    at the last few bits a phase within a few percent of a grid cell from a
+    midpoint can read as the farther neighbour.
+    Results: ``bits``, ``round_distributions``, ``round_probabilities``.
 
     **Dynamic circuit** (``dynamic=True``).  One :class:`IQPEBlock`: the
     ancilla is measured, reset and reused, and the corrections are
@@ -52,7 +57,10 @@ class IQPE(CompositeAlgorithm):
     an eigenstate reads each eigenphase with its overlap weight.  The
     estimate is the most frequent label (the smaller on a tie).  Needs finite
     shots and an engine that records the classical register (``QarpEngine``);
-    the circuit is compiled in ``build()``, where a capability error surfaces.
+    the circuit is compiled in ``build()``, where a capability error surfaces,
+    and ``run()`` raises if another algorithm has rebuilt the engine since.
+    At most 20 bits: the circuit holds ``2**n_bits - 1`` controlled
+    applications.
     Results: ``bits``, ``distribution``, ``result_probability``.
 
     References: Kitaev, arXiv:quant-ph/9511026; Dobšíček, Johansson,
@@ -81,7 +89,7 @@ class IQPE(CompositeAlgorithm):
         engine: Optional[Engine] = None,
     ) -> None:
         self.n_state_qubits = validate_iqpe_blocks(state, unitary)
-        self.n_bits = validate_n_bits(n_bits)
+        self.n_bits = validate_n_bits(n_bits, dynamic=dynamic)
         if primitive is None:
             primitive = Sampler()
         elif not isinstance(primitive, Sampler):
@@ -120,6 +128,8 @@ class IQPE(CompositeAlgorithm):
                     "and run() takes no parameters"
                 )
         sampler = cast(Sampler, self.primitive)
+        if isinstance(sampler.n_shots, int) and sampler.n_shots < 1:
+            raise ValueError(f"IQPE needs at least one shot, got n_shots={sampler.n_shots}")
         self._built = False
         if self._dynamic:
             sampler.measured_qubits = None
@@ -144,7 +154,16 @@ class IQPE(CompositeAlgorithm):
         if not self._built:
             raise ValueError("IQPE not built. Call build() before run().")
         if self._dynamic:
-            self.distribution = cast(SamplingDistribution, self.engine.run()[0])
+            sampler = cast(Sampler, self.primitive)
+            results = self.engine.run()
+            # Another algorithm built on this engine since build() replaces
+            # its primitives; our sampler then never ran.
+            if len(results) != 1 or results[0] is not sampler.result:
+                raise ValueError(
+                    "the engine was rebuilt by another algorithm after IQPE.build(); "
+                    "call build() again, or give each algorithm its own engine"
+                )
+            self.distribution = cast(SamplingDistribution, results[0])
             modal, self.result_probability = self.distribution.most_likely()
             return self._record(modal)
         sampler = cast(Sampler, self.primitive)
@@ -160,6 +179,8 @@ class IQPE(CompositeAlgorithm):
             )
             self.engine.build([sampler])
             distribution = cast(SamplingDistribution, self.engine.run()[0])
+            if not len(distribution):
+                raise ValueError(f"round {r} drew no shots, so it has no bit to read")
             # A distribution lists only outcomes it saw (an exact one prunes below 1e-12).
             p1 = distribution.get((1,), 0.0)
             bits.append(_majority(p1))

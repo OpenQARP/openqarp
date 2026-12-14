@@ -27,6 +27,14 @@ from .._block import (
 )
 from .readout_block import ReadoutBlock
 
+# The dynamic circuit holds 2**n_bits - 1 controlled applications: building
+# it for IQPE peaks over 3 GB at 20 bits, doubling with every bit.
+MAX_DYNAMIC_BITS = 20
+# A float64 eigenphase carries 52 bits; past that the bits read are rounding.
+MAX_LOOP_BITS = 52
+# The controlled-powers kernel takes an unsigned 64-bit exponent.
+MAX_POWER = 2**64 - 1
+
 
 def iqpe_correction(bits: Sequence[int]) -> float:
     """Phase correction ``ω_r = -π · y / 2**r`` of round ``r = len(bits)``,
@@ -64,12 +72,24 @@ def validate_iqpe_blocks(state: AnyBlock, unitary: AnyBlock) -> int:
     return unitary.n_qubits
 
 
-def validate_n_bits(n_bits: int) -> int:
-    """Validate and return a positive number of phase bits (rejects ``bool``)."""
+def validate_n_bits(n_bits: int, dynamic: bool) -> int:
+    """Validate and return a positive number of phase bits (rejects ``bool``)
+    within the mode's limit."""
     if isinstance(n_bits, bool) or not isinstance(n_bits, int):
         raise TypeError("n_bits must be an integer")
     if n_bits < 1:
         raise ValueError("n_bits must be positive")
+    if dynamic and n_bits > MAX_DYNAMIC_BITS:
+        raise ValueError(
+            f"n_bits={n_bits} exceeds {MAX_DYNAMIC_BITS} for the dynamic circuit: it holds "
+            f"2**n_bits - 1 controlled applications, over 3 GB at {MAX_DYNAMIC_BITS} bits "
+            "and doubling with each bit; use the classical loop"
+        )
+    if n_bits > MAX_LOOP_BITS:
+        raise ValueError(
+            f"n_bits={n_bits} exceeds {MAX_LOOP_BITS}: a float64 eigenphase carries "
+            f"{MAX_LOOP_BITS} bits, and the bits past that are rounding"
+        )
     return n_bits
 
 
@@ -117,7 +137,9 @@ class IQPERoundBlock(CompositeBlockBase):
     Args:
         state: Block preparing the probe on the system register.
         unitary: Block of the unitary, on the same register.
-        power: Number of controlled-unitary applications, at least 1.
+        power: Number of controlled-unitary applications, from 1 to
+            ``2**64 - 1``.  Past about ``2**52`` the float64 rounding of the
+            unitary, times the power, exceeds a radian of phase.
         correction: Concrete angle of the phase gate before the last ``H``.
         measure: Add the ancilla readout.
         target_qubits, name: see ``Block``.
@@ -137,8 +159,8 @@ class IQPERoundBlock(CompositeBlockBase):
         n_state = validate_iqpe_blocks(state, unitary)
         if isinstance(power, bool) or not isinstance(power, int):
             raise TypeError("power must be an integer")
-        if power < 1:
-            raise ValueError("power must be at least 1")
+        if not 1 <= power <= MAX_POWER:
+            raise ValueError(f"power must be between 1 and 2**64 - 1, got {power}")
         # A symbolic angle makes the part parametric, and the planner then
         # builds the whole controlled ladder instead of lowering it.
         if isinstance(correction, bool) or not isinstance(correction, numbers.Real):
@@ -190,7 +212,8 @@ class IQPEBlock(CompositeBlockBase):
     and measures the ancilla into cbit ``r``; the ancilla is reset between
     rounds.  The register read LSB-first is the phase label, and its shot
     distribution is the textbook QPE distribution (the semiclassical inverse
-    QFT of Griffiths and Niu).  ``n_cbits == n_bits``.  The unitary must be
+    QFT of Griffiths and Niu).  ``n_cbits == n_bits``, at most 20: the circuit
+    holds ``2**n_bits - 1`` controlled applications.  The unitary must be
     phase-exact.  Caller-owned blocks are deep-copied and never built or moved.
 
     Args:
@@ -210,7 +233,7 @@ class IQPEBlock(CompositeBlockBase):
         name: str = "IQPE",
     ) -> None:
         n_state = validate_iqpe_blocks(state, unitary)
-        self.n_bits: int = validate_n_bits(n_bits)
+        self.n_bits: int = validate_n_bits(n_bits, dynamic=True)
         self.state: AnyBlock = deepcopy(state)
         self.unitary: AnyBlock = deepcopy(unitary)
         super().__init__(n_qubits=1 + n_state, target_qubits=target_qubits, name=name)

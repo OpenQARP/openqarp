@@ -323,3 +323,54 @@ def test_dynamic_rejected_by_cudaq_on_the_readout():
     )
     with pytest.raises(CapabilityError, match="does not record it"):
         iqpe.build()
+
+
+# ── guards ───────────────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("n_bits, dynamic", [(21, True), (53, False)])
+def test_n_bits_beyond_the_mode_limit_rejected(n_bits, dynamic):
+    with pytest.raises(ValueError, match="exceeds"):
+        IQPE(ComputationalBasisStateBlock([1]), _phase_u(0.25), n_bits, dynamic=dynamic)
+
+
+@pytest.mark.parametrize("phi", [0.5 + 0.25 + 2.0**-52, 2.0**-52, 2.0**-51])
+def test_loop_reads_a_dyadic_phase_at_the_bit_limit(phi):
+    """A near-identity U (φ = 2**-52) must run as controlled powers, not be
+    snapped to the identity before its largest power."""
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(phi), qarp.EXACT, n_bits=52)
+    assert iqpe.run() == phi
+
+
+@pytest.mark.parametrize("n_shots", [0, -3])
+def test_no_shots_rejected_at_build(n_shots):
+    iqpe = IQPE(
+        ComputationalBasisStateBlock([1]), _phase_u(0.25), M, primitive=Sampler(n_shots=n_shots)
+    )
+    with pytest.raises(ValueError, match="at least one shot"):
+        iqpe.build()
+
+
+def test_dynamic_run_after_a_foreign_build_raises():
+    """Two dynamic IQPEs on one engine: the second build replaces the first's
+    sampler, so the first must not return the second's result."""
+    engine = QarpEngine(seed=3)
+    first = IQPE(
+        ComputationalBasisStateBlock([1]),
+        _phase_u(3 / 16),
+        M,
+        dynamic=True,
+        primitive=Sampler(n_shots=50),
+        engine=engine,
+    ).build()
+    IQPE(
+        ComputationalBasisStateBlock([1]),
+        _phase_u(11 / 16),
+        M,
+        dynamic=True,
+        primitive=Sampler(n_shots=50),
+        engine=engine,
+    ).build()
+    with pytest.raises(ValueError, match="rebuilt by another algorithm"):
+        first.run()
+    assert first.build().run() == 3 / 16

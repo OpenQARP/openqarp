@@ -724,7 +724,7 @@ class Engine(ABC):
                 "injection is a QarpSimulator capability (QarpEngine only).  "
                 "Encode the state as gates instead (SynthesizedStateBlock)."
             )
-        if prim.measured_cbits is not None and not self.supports_cbit_readout:
+        if getattr(prim, "measured_cbits", None) is not None and not self.supports_cbit_readout:
             raise CapabilityError(
                 f"{type(prim).__name__} reads the classical register "
                 f"(measured_cbits), but {type(self).__name__} does not record it: "

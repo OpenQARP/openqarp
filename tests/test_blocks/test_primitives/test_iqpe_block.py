@@ -251,3 +251,24 @@ def test_near_identity_unitary_is_not_snapped_under_a_large_power():
     turn its phase into 3π/4: the planner must not run it as a permutation."""
     _, p1 = _round_p1(2**40, 3 * 2.0**-43)
     assert p1 == pytest.approx(np.sin(3 * pi / 8) ** 2, abs=1e-3)
+
+
+def test_dynamic_circuit_beyond_the_bit_limit_rejected():
+    with pytest.raises(ValueError, match="exceeds 20"):
+        IQPEBlock(ComputationalBasisStateBlock([1]), _phase_u(0.25), 21)
+
+
+def test_power_beyond_the_kernel_exponent_rejected():
+    with pytest.raises(ValueError, match="2\\*\\*64"):
+        IQPERoundBlock(ComputationalBasisStateBlock([1]), _phase_u(0.25), 2**64)
+
+
+def test_dynamic_circuit_plots(tmp_path):
+    """Measurements, resets and conditioned gates after a measurement draw."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    block = IQPEBlock(ComputationalBasisStateBlock([1]), _phase_u(0.3), 3).build()
+    path = tmp_path / "iqpe.png"
+    block.plot(save_fig=str(path))
+    assert path.stat().st_size > 0
