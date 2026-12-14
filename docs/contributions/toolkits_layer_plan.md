@@ -6,7 +6,7 @@
 **Tier:** Structural
 **Branch:** feature/toolkits-layer
 **Green-lit:**
-**Scope:** measured at `develop` `8e110af`.
+**Scope:** measured at `develop` `3dbf601`.
 - `src/qarp/toolkits/__init__.py` (new)
 - `src/qarp/__init__.py` (`toolkits` in the docstring and in `__all__`)
 - `docs/contracts/qarp_conventions.md` (§15 one new clause, *at a glance* one row)
@@ -31,7 +31,7 @@ Two open plans add domain code, and each puts it in a different place:
   its own `FunctionOperator`. The other `qarp.operators` namespaces serve chemistry
   (`models`, `integrals`, `ucc`, `onv`) or interop (`functions`, `compat`, `pyscf`),
   as the package docstring says (`src/qarp/operators/__init__.py:1-8`).
-- `optimization_problems_plan.md` (#47, head `542207e`) adds a top-level
+- `optimization_problems_plan.md` (#47, head `86dc428`) adds a top-level
   `qarp.problems` for a declarative QUBO builder.
 
 The maintainers plan further domains, quantum machine learning first. One top-level
@@ -152,8 +152,8 @@ own Scope and Design.
 - it imports none of them.
 
 A toolkit is a package, flat by default, with underscored submodules. Its public
-`__all__` is public API like any other: it falls under §20's stable surface once the
-extension contract lands. Each toolkit gets:
+`__all__` is public API like any other: once `extension_contract_plan.md` lands, it falls
+under the stable surface that plan defines in its §20. Each toolkit gets:
 
 - `tests/test_toolkits/test_<name>/` for its tests;
 - `examples/toolkits/<name>/` for its examples, which the nightly
