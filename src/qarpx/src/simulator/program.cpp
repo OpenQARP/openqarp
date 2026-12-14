@@ -1,14 +1,18 @@
 #include "qarpx/simulator/program.h"
 
+#include "qarpx/parallel/thread_pool.h"
 #include "qarpx/simulator/dense_kernel.h"
 #include "qarpx/simulator/qarp_simulator.h"
 
 #include <csim/utility.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <deque>
+#include <exception>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -187,12 +191,174 @@ uint64_t apply_classical(const Command& c, uint64_t v) {
     return v;
 }
 
-// "Fixed" qubits (only ever a control, a phase partner, or moved by classical
-// gates among themselves) are enumerated and tracked; every other command is
-// sliced at their value and the rest simulated column by column.
+// A run of commands touching no fixed qubit (remapped onto the rest), or one
+// command that touches a fixed qubit.
+struct Op {
+    bool                 dependent = false;
+    std::size_t          gate      = 0;   // dependent: index into `gates`
+    std::vector<Command> commands;        // independent: remapped run
+};
+
+// Dependent ops sliced once per distinct fixed-qubit value.  Ops that only
+// move `cur` or only multiply the phase stay out of an assignment's key, so
+// assignments differing only there share a reduced stream.
+class Slicer {
+public:
+    // Key entry of an `MCZ` whose fixed qubits are not all 1.
+    static constexpr uint32_t kSkip = UINT32_MAX;
+
+    Slicer(const std::vector<GateView>& gates, const std::vector<Op>& ops,
+           const std::vector<uint8_t>& is_rest, const std::vector<uint32_t>& rest_index)
+        : gates_(gates), ops_(ops) {
+        entries_.resize(ops.size());
+        for (std::size_t i = 0; i < ops.size(); ++i) {
+            if (!ops[i].dependent) continue;
+            Entry& e        = entries_[i];
+            const auto& g   = gates[ops[i].gate];
+            const auto& qs  = g.cmd->qubits;
+            bool touches_rest = false;
+            for (std::size_t b = 0; b < qs.size(); ++b) {
+                if (is_rest[qs[b]]) {
+                    touches_rest = true;
+                    e.live.push_back(rest_index[qs[b]]);
+                    e.live_pos.push_back(b);
+                } else {
+                    e.fixed_pos.push_back(b);
+                }
+            }
+            e.kind = g.classical && !touches_rest ? Kind::Cur
+                   : g.cmd->gate == GateType::MCZ ? Kind::Mcz
+                                                  : Kind::Slice;
+            e.keyed = touches_rest;
+            if (e.kind == Kind::Slice) {
+                e.ids.assign(std::size_t{1} << e.fixed_pos.size(), kUnset);
+                if (!e.keyed) e.phases.resize(e.ids.size());
+            } else if (e.kind == Kind::Mcz && e.keyed) {
+                Command active = e.live.size() == 1 ? Command(GateType::Z, e.live[0])
+                                                    : Command(GateType::MCZ, e.live);
+                e.ids.assign(1, static_cast<uint32_t>(variants_.size()));
+                variants_.push_back(std::move(active));
+            }
+        }
+    }
+
+    // Walks `start` through the dependent ops and returns the tracked value.
+    // Appends one id per keyed op to `key` and multiplies `phase` by the
+    // phase-only ops, when given.  Serial: it fills the slice cache.
+    uint64_t walk(uint64_t start, std::vector<uint32_t>* key, cd* phase = nullptr) {
+        uint64_t cur = start;
+        for (std::size_t i = 0; i < ops_.size(); ++i) {
+            if (!ops_[i].dependent) continue;
+            Entry&          e   = entries_[i];
+            const Command&  cmd = *gates_[ops_[i].gate].cmd;
+            if (e.kind == Kind::Cur) {
+                cur = apply_classical(cmd, cur);
+                continue;
+            }
+            uint64_t base = 0;  // fixed bits, compacted
+            for (std::size_t j = 0; j < e.fixed_pos.size(); ++j)
+                base |= ((cur >> cmd.qubits[e.fixed_pos[j]]) & 1) << j;
+            if (e.kind == Kind::Mcz) {
+                // −1 exactly where every qubit is 1: the fixed ones must read 1.
+                const bool active = base == (uint64_t{1} << e.fixed_pos.size()) - 1;
+                if (e.keyed) {
+                    if (key) key->push_back(active ? e.ids[0] : kSkip);
+                } else if (active && phase) {
+                    *phase = -*phase;
+                }
+                continue;
+            }
+            if (e.ids[base] == kUnset) slice(e, gates_[ops_[i].gate].unitary, base);
+            if (e.keyed) {
+                if (key) key->push_back(e.ids[base]);
+            } else if (phase) {
+                *phase *= e.phases[base];
+            }
+        }
+        return cur;
+    }
+
+    // The reduced stream for `key`, in op order: independent runs and the
+    // keyed variants.  Read-only, so work items may share the slicer.
+    std::vector<const Command*> stream(const uint32_t* key) const {
+        std::vector<const Command*> out;
+        std::size_t j = 0;
+        for (std::size_t i = 0; i < ops_.size(); ++i) {
+            if (!ops_[i].dependent) {
+                for (const auto& c : ops_[i].commands) out.push_back(&c);
+                continue;
+            }
+            if (!entries_[i].keyed) continue;
+            const uint32_t id = key[j++];
+            if (id != kSkip) out.push_back(&variants_[id]);
+        }
+        return out;
+    }
+
+private:
+    enum class Kind { Cur, Mcz, Slice };
+    static constexpr uint32_t kUnset = UINT32_MAX - 1;
+
+    struct Entry {
+        Kind                     kind  = Kind::Slice;
+        bool                     keyed = false;
+        SmallVector<uint32_t, 2> live;       // rest-local qubits
+        std::vector<std::size_t> live_pos;   // their positions in the command
+        std::vector<std::size_t> fixed_pos;
+        std::vector<uint32_t>    ids;        // per compacted base: variant id
+        std::vector<cd>          phases;     // per compacted base: unkeyed slices
+        std::vector<uint32_t>    distinct;   // this op's variant ids
+    };
+
+    // The op's unitary restricted to the fixed bits `base` (compacted).
+    void slice(Entry& e, const Eigen::MatrixXcd& unitary, uint64_t base) {
+        uint64_t spread = 0;  // base at the fixed positions of the command
+        for (std::size_t j = 0; j < e.fixed_pos.size(); ++j)
+            spread |= ((base >> j) & 1) << e.fixed_pos[j];
+        const Eigen::Index d = Eigen::Index{1} << e.live_pos.size();
+        Eigen::MatrixXcd sub(d, d);
+        for (Eigen::Index row = 0; row < d; ++row)
+            for (Eigen::Index c = 0; c < d; ++c) {
+                uint64_t rr = spread, cc = spread;
+                for (std::size_t j = 0; j < e.live_pos.size(); ++j) {
+                    rr |= ((static_cast<uint64_t>(row) >> j) & 1) << e.live_pos[j];
+                    cc |= ((static_cast<uint64_t>(c) >> j) & 1) << e.live_pos[j];
+                }
+                sub(row, c) = unitary(static_cast<Eigen::Index>(rr), static_cast<Eigen::Index>(cc));
+            }
+        if (!e.keyed) {
+            e.phases[base] = sub(0, 0);
+            e.ids[base]    = 0;
+            return;
+        }
+        for (auto id : e.distinct)
+            if (*variants_[id].unitary == sub) {
+                e.ids[base] = id;
+                return;
+            }
+        Command custom(GateType::Custom, e.live);
+        custom.unitary = std::make_shared<const Eigen::MatrixXcd>(std::move(sub));
+        e.ids[base] = static_cast<uint32_t>(variants_.size());
+        e.distinct.push_back(e.ids[base]);
+        variants_.push_back(std::move(custom));
+    }
+
+    const std::vector<GateView>& gates_;
+    const std::vector<Op>&       ops_;
+    std::vector<Entry>           entries_;
+    std::deque<Command>          variants_;
+};
+
+}  // namespace
+
+namespace detail {
+
+// "Fixed" qubits (only ever a control, a phase partner, or moved classically
+// among themselves) are enumerated; the rest is simulated column by column,
+// once per distinct sliced stream.
 std::optional<std::vector<uint64_t>> restricted_table(
     const std::vector<Command>& local, std::size_t k,
-    uint32_t max_rest, uint32_t max_work_log2) {
+    uint32_t max_rest, uint32_t max_work_log2, uint64_t* work, unsigned team) {
     const QarpSimulator sim;
     std::vector<GateView> gates;
     cd                    global_phase{1.0, 0.0};
@@ -259,11 +425,6 @@ std::optional<std::vector<uint64_t>> restricted_table(
 
     // Commands touching no fixed qubit, remapped once; a run of them longer
     // than one dense pass on the rest costs is compressed into that pass.
-    struct Op {
-        bool                 dependent = false;
-        std::size_t          gate      = 0;   // dependent: index into `gates`
-        std::vector<Command> commands;        // independent: remapped run
-    };
     std::vector<Op> ops;
     for (std::size_t i = 0; i < gates.size(); ++i) {
         bool dependent = false;
@@ -298,106 +459,144 @@ std::optional<std::vector<uint64_t>> restricted_table(
             units += static_cast<double>(op.commands.size());
         }
     }
-    // Work: 2^|fixed| assignments × R columns × `units` sweeps of R amplitudes.
-    const double work = std::ldexp(units * static_cast<double>(R) * static_cast<double>(R),
-                                   static_cast<int>(fixed.size()));
-    if (work > std::ldexp(static_cast<double>(std::max<std::size_t>(local.size(), 1)),
-                          static_cast<int>(max_work_log2)))
-        return std::nullopt;
+    // Work: groups × R columns × `units` sweeps of R amplitudes.  One group
+    // is the least, so a span over the bound with one is rejected unenumerated.
+    const double per_group = units * static_cast<double>(R) * static_cast<double>(R);
+    const double bound     = std::ldexp(static_cast<double>(std::max<std::size_t>(local.size(), 1)),
+                                        static_cast<int>(max_work_log2));
+    if (per_group > bound) return std::nullopt;
 
-    const uint64_t        n_fixed = uint64_t{1} << fixed.size();
-    std::vector<uint64_t> table(uint64_t{1} << k);
-    std::vector<uint8_t>  hit(R);
-    std::vector<Command>  reduced;
-    std::vector<cd>       block(R * R);
+    Slicer        slicer(gates, ops, is_rest, rest_index);
+    const uint64_t n_fixed = uint64_t{1} << fixed.size();
 
+    // Pass 1: each assignment's variant sequence, grouped by equality.  Every
+    // key has one id per keyed op, so the keys sit in one array at a stride.
+    std::vector<uint32_t>                                 group_of(n_fixed);
+    std::vector<uint32_t>                                 keys;
+    std::unordered_multimap<uint64_t, uint32_t>           by_hash;
+    std::vector<uint32_t>                                 key;
+    std::size_t                                           n_groups = 0;
+    std::size_t                                           stride   = 0;
     for (uint64_t a = 0; a < n_fixed; ++a) {
-        const uint64_t start = deposit_bits(a, fixed.data(), fixed.size());
-        uint64_t cur   = start;
-        cd       phase = global_phase;
-        reduced.clear();
-        for (const auto& op : ops) {
-            if (!op.dependent) {
-                reduced.insert(reduced.end(), op.commands.begin(), op.commands.end());
-                continue;
+        key.clear();
+        slicer.walk(deposit_bits(a, fixed.data(), fixed.size()), &key);
+        stride = key.size();
+        uint64_t h = 0xcbf29ce484222325ULL;
+        for (auto id : key) h = (h ^ id) * 0x100000001b3ULL;
+        uint32_t g = UINT32_MAX;
+        for (auto [it, end] = by_hash.equal_range(h); it != end; ++it)
+            if (std::equal(key.begin(), key.end(), keys.begin() + it->second * stride)) {
+                g = it->second;
+                break;
             }
-            const GateView& g  = gates[op.gate];
-            const auto&     qs = g.cmd->qubits;
-            bool touches_rest = false;
-            for (auto q : qs) touches_rest |= is_rest[q] != 0;
-            if (g.classical && !touches_rest) {
-                cur = apply_classical(*g.cmd, cur);
-                continue;
-            }
-            SmallVector<uint32_t, 2> live;
-            std::vector<std::size_t> live_pos;
-            uint64_t base   = 0;
-            bool     active = true;
-            for (std::size_t b = 0; b < qs.size(); ++b) {
-                if (!is_rest[qs[b]]) {
-                    const uint64_t bit = (cur >> qs[b]) & 1;
-                    base |= bit << b;
-                    active &= bit != 0;
-                } else {
-                    live.push_back(rest_index[qs[b]]);
-                    live_pos.push_back(b);
-                }
-            }
-            if (g.cmd->gate == GateType::MCZ) {
-                // −1 exactly where every qubit is 1: the fixed ones must read 1.
-                if (!active) continue;
-                if (live.empty()) phase = -phase;
-                else if (live.size() == 1) reduced.emplace_back(GateType::Z, live[0]);
-                else reduced.emplace_back(GateType::MCZ, std::move(live));
-                continue;
-            }
-            const Eigen::Index d = Eigen::Index{1} << live_pos.size();
-            Eigen::MatrixXcd sub(d, d);
-            for (Eigen::Index row = 0; row < d; ++row)
-                for (Eigen::Index c = 0; c < d; ++c) {
-                    uint64_t rr = base, cc = base;
-                    for (std::size_t j = 0; j < live_pos.size(); ++j) {
-                        rr |= ((static_cast<uint64_t>(row) >> j) & 1) << live_pos[j];
-                        cc |= ((static_cast<uint64_t>(c) >> j) & 1) << live_pos[j];
-                    }
-                    sub(row, c) = g.unitary(static_cast<Eigen::Index>(rr), static_cast<Eigen::Index>(cc));
-                }
-            if (live.empty()) {
-                phase *= sub(0, 0);
-                continue;
-            }
-            Command custom(GateType::Custom, std::move(live));
-            custom.unitary = std::make_shared<const Eigen::MatrixXcd>(std::move(sub));
-            reduced.push_back(std::move(custom));
+        if (g == UINT32_MAX) {
+            g = static_cast<uint32_t>(n_groups++);
+            keys.insert(keys.end(), key.begin(), key.end());
+            by_hash.emplace(h, g);
+            if (static_cast<double>(n_groups) * per_group > bound) return std::nullopt;
         }
+        group_of[a] = g;
+    }
+    if (work) *work = n_groups;
 
-        // All R columns at once: entry (row, x) at row + R·x of a 2·|rest|-qubit
-        // vector, so a gate on rest qubit j (< |rest|) acts on every column in
-        // one dispatch.
-        std::fill(block.begin(), block.end(), cd{0.0, 0.0});
-        for (uint64_t x = 0; x < R; ++x) block[x + R * x] = {1.0, 0.0};
-        for (const auto& c : reduced) sim.apply_command(c, block.data(), R * R);
+    // Pass 2: per group, each column's row y(x) and amplitude col[y(x)], the
+    // off-entries checked against 0.  Work items are (group, column slab).
+    const unsigned T = team ? team : static_cast<unsigned>(configured_thread_count());
+    const bool parallel = T > 1 && R * R >= (uint64_t{1} << kParallelNQubitThreshold);
+    uint64_t S = 1;
+    if (parallel) {
+        const uint64_t want = (T + n_groups - 1) / n_groups;
+        while (S < want && S < R) S <<= 1;
+    }
+    const uint64_t width = R / S;  // columns per slab
+    std::vector<uint32_t> rows(n_groups * R);
+    std::vector<cd>       peaks(n_groups * R);
+    std::atomic<bool>     failed{false};
+    std::exception_ptr    failure;
+    const int64_t         items = static_cast<int64_t>(n_groups * S);
 
-        std::fill(hit.begin(), hit.end(), 0);
-        for (uint64_t x = 0; x < R; ++x) {
-            const cd* col  = block.data() + R * x;
+    auto run_item = [&](int64_t item) {
+        const std::size_t g     = static_cast<std::size_t>(item) / S;
+        const uint64_t    first = (static_cast<uint64_t>(item) % S) * width;
+        const auto        stream = slicer.stream(keys.data() + g * stride);
+        // Entry (row, x) at row + R·(x − first): a gate on rest qubit j
+        // (< |rest|) acts on every column of the slab in one dispatch.
+        std::vector<cd> slab(R * width, cd{0.0, 0.0});
+        for (uint64_t x = 0; x < width; ++x) slab[first + x + R * x] = {1.0, 0.0};
+        for (const Command* c : stream) {
+            if (failed.load(std::memory_order_relaxed)) return;
+            sim.apply_command(*c, slab.data(), R * width);
+        }
+        for (uint64_t x = 0; x < width; ++x) {
+            const cd* col  = slab.data() + R * x;
             uint64_t  y    = 0;
             double    best = -1.0;
             for (uint64_t j = 0; j < R; ++j) {
                 const double m = std::norm(col[j]);
                 if (m > best) { best = m; y = j; }
             }
-            if (std::abs(col[y] * phase - cd{1.0, 0.0}) > kBasisTolerance) return std::nullopt;
             for (uint64_t j = 0; j < R; ++j)
-                if (j != y && std::abs(col[j]) > kBasisTolerance) return std::nullopt;
+                if (j != y && std::abs(col[j]) > kBasisTolerance) {
+                    failed.store(true, std::memory_order_relaxed);
+                    return;
+                }
+            rows[g * R + first + x]  = static_cast<uint32_t>(y);
+            peaks[g * R + first + x] = col[y];
+        }
+    };
+
+#ifdef _OPENMP
+    if (parallel) {
+#pragma omp parallel for num_threads(static_cast<int>(T)) schedule(dynamic, 1)
+        for (int64_t item = 0; item < items; ++item) {
+            try {
+                run_item(item);
+            } catch (...) {
+#pragma omp critical(qarpx_derivation_failure)
+                if (!failure) failure = std::current_exception();
+                failed.store(true, std::memory_order_relaxed);
+            }
+        }
+    } else
+#endif
+    {
+        for (int64_t item = 0; item < items && !failed.load(); ++item) run_item(item);
+    }
+    if (failure) std::rethrow_exception(failure);
+    if (failed.load()) return std::nullopt;
+
+    // A group's columns span its slabs: collisions are checked per group.
+    std::vector<uint8_t> hit(R);
+    for (std::size_t g = 0; g < n_groups; ++g) {
+        std::fill(hit.begin(), hit.end(), 0);
+        for (uint64_t x = 0; x < R; ++x) {
+            const uint64_t y = rows[g * R + x];
             if (hit[y]) return std::nullopt;
             hit[y] = 1;
+        }
+    }
+
+    // Pass 3: each assignment's own phase against its group's amplitudes,
+    // then the table.
+    std::vector<uint64_t> table(uint64_t{1} << k);
+    for (uint64_t a = 0; a < n_fixed; ++a) {
+        const uint64_t start = deposit_bits(a, fixed.data(), fixed.size());
+        cd             phase = global_phase;
+        const uint64_t cur   = slicer.walk(start, nullptr, &phase);
+        const std::size_t g  = group_of[a];
+        for (uint64_t x = 0; x < R; ++x) {
+            if (std::abs(peaks[g * R + x] * phase - cd{1.0, 0.0}) > kBasisTolerance)
+                return std::nullopt;
             table[start | deposit_bits(x, rest.data(), rest.size())] =
-                cur | deposit_bits(y, rest.data(), rest.size());
+                cur | deposit_bits(rows[g * R + x], rest.data(), rest.size());
         }
     }
     return table;
 }
+
+}  // namespace detail
+
+namespace {
 
 // `commands` remapped onto [0, |qubits|), or nullopt if any command is
 // parametric, conditioned, non-unitary, or touches a qubit outside `qubits`.
@@ -720,7 +919,7 @@ std::optional<std::vector<uint64_t>> permutation_table(const std::vector<Command
     auto local = to_local(commands, qubits);
     if (!local) return std::nullopt;
     if (auto t = classical_table(*local, qubits.size())) return t;
-    return restricted_table(*local, qubits.size(), max_rest, max_work_log2);
+    return detail::restricted_table(*local, qubits.size(), max_rest, max_work_log2);
 }
 
 Eigen::MatrixXcd local_unitary_of(const std::vector<Command>&  commands,

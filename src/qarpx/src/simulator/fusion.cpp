@@ -1,6 +1,10 @@
 #include "qarpx/simulator/fusion.h"
 
+#include "qarpx/simulator/diagonal_kernel.h"
+#include "qarpx/transpiler/fusion.h"
+
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -21,8 +25,7 @@ struct Block {
     std::vector<uint32_t>    qubits;   // local bit b ↔ qubits[b]
     std::vector<uint32_t>    wires;    // qubits + cbit wires, for flush matching
     Mat                      unitary;  // empty until a second gate folds in
-    std::size_t              n_gates = 0;
-    Command                  first;    // re-emitted verbatim when n_gates == 1
+    std::vector<Command>     members;  // in order; emitted instead when they cost less
     SmallVector<uint32_t, 1> condition_bits;
     SmallVector<bool, 1>     condition_values;
 };
@@ -104,6 +107,58 @@ void left_apply(Mat& U, const Mat& g, const std::vector<std::size_t>& pos) {
     U = std::move(out);
 }
 
+// Kernel prices in dense 1-qubit passes, measured at 1 thread on 21 qubits.
+// They must not depend on the thread count: a seeded run is bit-identical at
+// every count only if the fused stream is.
+constexpr double kDensePass[] = {0.0, 1.0, 0.90, 1.54, 3.17, 10.2, 21.8, 49.0, 112.5};
+constexpr double kDiagonalPass[] = {0.0, 1.0, 0.50, 0.47, 0.48, 0.50, 0.51, 2.07, 1.97};
+
+double block_cost(std::size_t k, bool diagonal) {
+    return diagonal ? kDiagonalPass[k] : kDensePass[k];
+}
+
+// What QarpSimulator::apply_command's kernel for `cmd` costs.
+double pass_cost(const Command& cmd) {
+    switch (cmd.gate) {
+        case GateType::Id:      return 0.0;
+        case GateType::Z:       return 0.12;
+        case GateType::S: case GateType::T: case GateType::P:
+            return 0.24;
+        case GateType::H:       return 0.27;
+        case GateType::X:       return 0.31;
+        case GateType::Y:       return 0.45;
+        case GateType::Rz:      return 0.49;
+        case GateType::Sdg: case GateType::Tdg: case GateType::SX: case GateType::SXdg:
+        case GateType::Rx: case GateType::Ry: case GateType::U:
+            return 1.0;
+        case GateType::CZ:      return 0.09;
+        case GateType::CP: case GateType::CS: case GateType::CSdg:
+            return 0.10;
+        case GateType::CX: case GateType::SWAP:
+            return 0.17;
+        case GateType::CRz:     return 0.18;
+        case GateType::CY: case GateType::CH: case GateType::CSX: case GateType::CSXdg:
+        case GateType::CRx: case GateType::CRy: case GateType::CU:
+            return 0.50;
+        case GateType::RZZ:     return 1.22;
+        case GateType::RXX: case GateType::RYY:
+            return 1.54;
+        case GateType::iSWAP:   return 1.37;
+        case GateType::ECR:     return 2.54;
+        case GateType::iSWAPdg: return 2.86;
+        case GateType::CCX:     return 0.25;
+        case GateType::CSWAP:   return 0.59;
+        // One control runs as CZ; each further control halves the amplitudes touched.
+        case GateType::MCZ:
+            return cmd.qubits.size() <= 2 ? 0.09 : std::ldexp(1.0, 1 - static_cast<int>(cmd.qubits.size()));
+        case GateType::Custom:
+            return block_cost(cmd.qubits.size(), is_diagonal(*cmd.unitary));
+        default:
+            throw std::logic_error("fuse_for_simulation: no price for '"
+                                   + std::string(gate_name(cmd.gate)) + "'");
+    }
+}
+
 Mat checked_local_unitary(const LocalUnitary& local_unitary, const Command& cmd) {
     Mat g = local_unitary(cmd);
     const Eigen::Index want = Eigen::Index{1} << cmd.qubits.size();
@@ -149,13 +204,27 @@ std::vector<Command> fuse_for_simulation(
     };
 
     auto emit = [&](Block& b) {
-        if (b.n_gates == 1) {
-            out.push_back(std::move(b.first));
+        if (b.members.size() == 1) {
+            out.push_back(std::move(b.members.front()));
             return;
         }
         if (b.qubits.size() == 1
                 && (b.unitary - Mat::Identity(2, 2)).norm() < 1e-12)
             return;
+        // A block whose members cost less runs as them: as written, or with
+        // their single-qubit runs folded, whichever is cheaper.
+        if (b.qubits.size() > 1) {
+            auto folded = fuse_single_qubit_gates(b.members);
+            double as_written = 0.0, as_folded = 0.0;
+            for (const auto& c : b.members) as_written += pass_cost(c);
+            for (const auto& c : folded) as_folded += pass_cost(c);
+            auto& cheaper = as_folded <= as_written ? folded : b.members;
+            if (std::min(as_written, as_folded)
+                    < block_cost(b.qubits.size(), is_diagonal(b.unitary))) {
+                for (auto& c : cheaper) out.push_back(std::move(c));
+                return;
+            }
+        }
         Command fused;
         fused.gate = GateType::Custom;
         for (auto q : b.qubits) fused.qubits.push_back(q);
@@ -226,8 +295,7 @@ std::vector<Command> fuse_for_simulation(
                 b.id = next_id++;
                 b.qubits.assign(cmd.qubits.begin(), cmd.qubits.end());
                 b.wires = ws;
-                b.n_gates = 1;
-                b.first = cmd;
+                b.members.push_back(cmd);
                 b.condition_bits   = cmd.condition_bits;
                 b.condition_values = cmd.condition_values;
                 for (auto w : ws) front[w] = b.id;
@@ -235,8 +303,8 @@ std::vector<Command> fuse_for_simulation(
                 continue;
             }
             Block& b = *target;
-            if (b.n_gates == 1)
-                b.unitary = checked_local_unitary(local_unitary, b.first);
+            if (b.members.size() == 1)
+                b.unitary = checked_local_unitary(local_unitary, b.members.front());
             std::vector<uint32_t> fresh;
             for (auto q : cmd.qubits) if (!contains(b.qubits, q)) fresh.push_back(q);
             if (!fresh.empty()) extend(b, fresh);
@@ -246,7 +314,7 @@ std::vector<Command> fuse_for_simulation(
                 pos.push_back(static_cast<std::size_t>(
                     std::find(b.qubits.begin(), b.qubits.end(), q) - b.qubits.begin()));
             left_apply(b.unitary, checked_local_unitary(local_unitary, cmd), pos);
-            ++b.n_gates;
+            b.members.push_back(cmd);
             for (auto w : ws) {
                 if (!contains(b.wires, w)) b.wires.push_back(w);
                 front[w] = b.id;

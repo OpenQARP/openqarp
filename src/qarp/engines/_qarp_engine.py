@@ -3,8 +3,6 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import List, NamedTuple, Optional, Union
 
-import numpy as np
-
 import qarpx as qx
 
 from .. import _blas_threads, _program
@@ -401,11 +399,9 @@ class QarpEngine(Engine):
         """One result per circuit, with ``params`` bound where it has symbols."""
         # Ket-seeding: only Sampler carries initial_state among COUNTS
         # primitives (single circuit), so every circuit gets the seed.
-        psi = prim.initial_state
-        if psi is not None:
-            psi = np.ascontiguousarray(psi, dtype=np.complex128)
         results = []
         for c, program, seed in zip(compiled, programs, seeds, strict=True):
+            psi = prim.initial_state_at(c.n_qubits)
             bind = bool(params) and c.parametric
             if program is not None:
                 if bind:
