@@ -1,12 +1,12 @@
 # Respect PySCF integral settings and extract active spaces directly
 
-**Status:** Planned
+**Status:** Landed
 **Author:** Antonio Márquez Romero (+ Codex)
 **Date:** 2026-11-16
-**Updated:** 2026-12-11
+**Updated:** 2026-12-14
 **Tier:** Standard
 **Branch:** `fix/molecular_integrals`
-**Green-lit:**
+**Green-lit:** 2026-12-11, plan blob 3cf8be6619c511d51ee9c8cae75a3acd6c972075
 **Scope:**
 
 - `docs/contributions/molecular_integrals_plan.md` (this plan)
@@ -192,8 +192,8 @@ qarpx objects inside tests. Guard numerical tests when PySCF is absent.
 - [x] *(2026-11-17)* Run Ruff, mypy and documentation code checks appropriate to the edited files;
   verify >=80% changed-line coverage and retain the coverage floor. Check numerical
   regressions on PySCF 2.10 and the development environment's version.
-- [ ] Record the reviewer's green-light in the plan header and complete the
-  Planned PR checklist before requesting final implementation review.
+- [x] *(2026-12-14)* Record the reviewer's green-light in the plan header and
+  complete the Planned PR checklist before requesting final implementation review.
 
 ## Deviations log
 
