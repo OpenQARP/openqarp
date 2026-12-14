@@ -1,11 +1,11 @@
 # Define the extension contract: engine hooks, a per-instruction Pauli hook, a conformance kit and a template
 
-**Status:** Planned
+**Status:** In progress
 **Author:** Stefano Scali (+ Claude Code)
 **Date:** 2026-12-08
 **Tier:** Structural
 **Branch:** feature/extension-contract
-**Green-lit:**
+**Green-lit:** 2026-12-14 at `e524606`, plan blob `abbf2df0bd64d2c29a5d6fb37f5af0ffc65d4e5a`
 **Scope:** measured at `develop` `8e110af`.
 - C++: `src/qarpx/include/qarpx/device/pauli_channel_table.h` (new),
   `src/qarpx/src/device/pauli_channel_table.cpp` (new),
