@@ -55,6 +55,37 @@ a `0.x` minor with whatever else breaks then.
 
 ## Additive, no window needed
 
+- **Gate-path diagonal kernels beyond two qubits.**  `planning_gate_perf_plan.md`
+  Phase 4 gives `CP`, `CS`, `CSdg`, `CRz` and diagonal fused blocks their own
+  kernels.  Still on the dense paths: `MCZ` with two or more controls (the
+  multi-control dense kernel), diagonal runs wider than `fusion_max_qubits`
+  (a `CP` ladder as one pass: at most 0–30% beyond Phase 4 on qlbm-qarp's MS
+  steps with an obstacle and 20–50% without, a floor proxy), and a diagonal
+  `DenseKernel` in structured programs (`qarp_simulator.cpp`'s `DenseKernel`
+  dispatch, the planner's `_dense` pricing).  Start at `diagonal_kernel.h`.
+- **1-qubit `Custom` through `apply_dense_block`.**  `apply_command` runs a
+  1-qubit `Custom` (every product of the single-qubit fold) through csim's
+  `single_qubit_dense_matrix_gate`: 1.10 ms at 20 qubits and 4.40 ms at 22,
+  one thread, against 0.74 and 2.52 ms through `apply_dense_block` with
+  `k = 1`.  Route it there and re-price `kDensePass[1]` in
+  `simulator/fusion.cpp`; amplitudes change by rounding, so the fusion pins
+  need a look.
+- **A thread team that outlives the gate loop.**  Each csim kernel forks and
+  joins its own team.  `OMP_WAIT_POLICY=active` takes qlbm-qarp's 14-thread
+  32x32 obstacle step from 1.22 to 0.76 s (wake-up 38% of the step) and does
+  nothing reproducible at 64x64 or at 1 thread.  One persistent region around
+  the dispatch loop would make that the default.
+- **csim's x86 SIMD kernels.**  They sit behind `_USE_SIMD`, which no openqarp
+  CMake file defines, so x86 wheels run the scalar loops.  Measure on Linux
+  x86 against Aer's AVX2 kernels before turning it on.
+- **Compose narrow permutations on their own union.**  `Plan.program()` widens
+  each permutation kernel to the running table in `add_permutation`; composing
+  runs of narrow ones on their union first, capped at 20 qubits for memory,
+  moves that cost into planning.  A numpy prototype on qlbm-qarp's 64x64
+  comparator-declared step: program 0.308 → 0.117 s, plan 0.068 → 0.248 s,
+  build unchanged at 0.374 s; a C++ loop might close the 0.09 s a comparator
+  declaration costs there.  Start at `_program.merged` and
+  `Program::add_permutation` (`planning_gate_perf_plan.md`, Phase 2).
 - **A `CHANGELOG.md` line in the PR checklist.**  Nothing asks a PR for its
   `[Unreleased]` entry: `CONTRIBUTING.md` and the PR template do not mention
   the changelog, so a feature can merge without one and the release PR

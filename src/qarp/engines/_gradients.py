@@ -505,9 +505,6 @@ def adjoint_gradients(sim, prims, params: Mapping[str, float], symbol_names: lis
     out: list[np.ndarray] = []
     for prim in prims:
         grad = np.zeros(len(symbol_names))
-        psi0 = prim.initial_state
-        if psi0 is not None:
-            psi0 = np.ascontiguousarray(psi0, dtype=np.complex128)
         circuits = [rebase_differentiable(c.commands) for c in prim.compiled]
         if prim.target is Target.EXPECTATION_VALUE:
             if circuits:
@@ -516,12 +513,14 @@ def adjoint_gradients(sim, prims, params: Mapping[str, float], symbol_names: lis
                 # qubits than the circuit (idle qubits stay |0>).
                 n_q = max(prim.compiled[0].n_qubits, _operator_n_qubits(prim.operator))
                 obs = _qubit_operator_to_observable(prim.operator, n_q)
+                psi0 = prim.initial_state_at(n_q)
                 grad = np.array(
                     sim.run_gradient(cmds, n_q, obs, params, symbol_names, initial_state=psi0)
                 )
         elif len(circuits) >= 2:  # OVERLAP
             ket_cmds, bra_cmds = circuits[0], circuits[1]
             n_q = prim.compiled[0].n_qubits
+            psi0 = prim.initial_state_at(n_q)
             ket_sub = qx.substitute_all(ket_cmds, params) if params else ket_cmds
             bra_sub = qx.substitute_all(bra_cmds, params) if params else bra_cmds
             # initial_state seeds the ket side only — bra stays |0…0⟩-rooted,
