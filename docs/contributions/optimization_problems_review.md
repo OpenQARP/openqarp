@@ -6,6 +6,10 @@ checks the plan's claims against the code and its design against what it will me
 Findings only; the green-light is the reviewer's call. `plan:N` is a line of the plan at
 `86dc428`.
 
+It is also read against `toolkits_layer_plan.md` on branch `feature/toolkits-layer` at
+`b714519` (plan blob `43a6ff6`), which is Planned and not green-lit. `toolkits:N` is a
+line of that plan. B6 depends on it.
+
 Every number below comes from one 3-variable instance, compiled by hand and run on
 `develop`: minimise `3 x0 − 2 x1 + x2 + 4 x0 x1 − x1 x2 + 1.5` subject to
 `x0 + x1 + x2 == 1` with penalty 10. Its optimum is `x = (0, 1, 0)` at −0.5. With
@@ -29,13 +33,16 @@ green-light:
 - **B4.** The constant is lost on every path through a graph, and one planned test fails
   because of it.
 - **B5.** The scope list misses four files and names one that needs no edit.
-- **B6.** The tier is Structural by the repo's table, not Standard.
+- **B6.** The package is a domain toolkit: the toolkits plan places it at
+  `qarp.toolkits.optimization`, not at a top-level `qarp.problems`.
 
-B1 decides the shape of the plan, so settle Q1 first. B2 and B4 are statements the plan
-has to add; the design they describe is the one the author evidently intends. B3 is one
-added row.
+B1 and B6 decide the shape of the plan, so settle Q1 and the order of B6 first. B2 and B4
+are statements the plan has to add; the design they describe is the one the author
+evidently intends. B3 is one added row.
 
-Should fix: S1–S8. Nits: N1–N7. Five questions for the humans close the review.
+Should fix: S1–S11. Nits: N1–N7. Five questions for the humans close the review.
+S9–S11 are about the module layout and come from reading the API sketch against
+`qarp.graphs`; nothing was run for them.
 
 ## Blockers
 
@@ -56,8 +63,8 @@ itself on the way into `PCE`.
 On the instance, the classical function returns the same eight values with and without
 the `linear` attributes. Its largest value, 11.0, is shared by `(0, 1, 1)` and
 `(1, 0, 0)`, and its smallest, 0.0, by `(0, 0, 0)` and `(1, 1, 1)`; the optimum is
-`(0, 1, 0)`. `PCE` would solve a different problem and raise nothing. plan:213 tests this hand-off as a type-compatibility check in a nightly notebook,
-which passes.
+`(0, 1, 0)`. `PCE` would solve a different problem and raise nothing. plan:213 tests this
+hand-off as a type-compatibility check in a nightly notebook, which passes.
 
 The two consumers also disagree on how a graph carries a linear term. `PCE`'s default
 function reads a self-loop as one (`pce.py:67-68`), which is the idiom plan:36-40 cites.
@@ -65,9 +72,15 @@ function reads a self-loop as one (`pce.py:67-68`), which is the idiom plan:36-4
 `:53-58`), and so does `QAOA` given such a graph. No single graph means the same problem
 to both.
 
-Either give `PCE` a real path, for instance a classical and quantum function pair built
-from the problem (plan:144-145 already names `to_pce_functions()` for another purpose), or
-take `PCE` out of this plan: title, Why, the example (plan:115-120) and row plan:213.
+Either give `PCE` a real path or take it out of this plan: title, Why, the example
+(plan:115-120) and row plan:213. Under the toolkit rules of B6 two paths exist, and Q1
+asks which:
+
+- a classical and quantum function pair built from the problem, which the user passes to
+  `PCE` (plan:144-145 already names `to_pce_functions()` for another purpose). They are
+  plain callables, so `pce.py` does not change;
+- `PCE` accepting a Protocol declared in core. That changes `pce.py` and is the follow-up
+  of plan:129-134.
 
 ### B2. The binary-to-spin map is new code; state it
 
@@ -134,7 +147,7 @@ document the offset on `to_graph()` and `from_graph`.
 
 ### B5. Scope list
 
-Missing from plan:12-23:
+Missing from plan:12-23, with the paths as the plan has them today:
 
 - `docs/api/qarp.problems.rst`. Every public package has a hand-written page there, and
   `scripts/ci/check_api_inventory.py` fails a package without one.
@@ -147,17 +160,49 @@ Not needed: `docs/source/api.rst` (plan:22, plan:230). It is a glob over `../api
 
 Nothing is needed in `pyproject.toml`: `wheel.packages` is `["src/qarp"]`.
 
-### B6. Tier
+B6 moves most of these paths; its list replaces this one if the package becomes a
+toolkit. `CHANGELOG.md` and the index row are needed either way.
 
-plan:6 says Standard. The tier table reads Standard as "new function/method, extension of
-existing abstractions" and Structural as "new block type, new engine, anything touching
-`qarp_conventions.md` territory". plan:50 opens the design with "New public package, no
-change to existing abstractions". A new namespace in `qarp.__all__` is §15 territory, and
-B2 adds a sign convention that the conventions do not yet hold. QSCI, one class in an
-existing package, was filed Structural.
+### B6. Placement: the package is a domain toolkit
 
-Structural changes the PR's `Tier:` and `Sit-down held:` lines. Written review on the PR
-stands in for the sit-down.
+`toolkits_layer_plan.md` adds `qarp.toolkits`, one layer for domain code that core never
+imports. It defines a toolkit as "the classical side of one application domain": it
+states a problem in that domain's terms, turns it into the objects core takes, and reads
+results back (toolkits:53-56). That is this plan. The toolkits plan says so itself: "#47
+becomes `qarp.toolkits.optimization`", and its follow-up "takes the Protocol route"
+(toolkits:144-146).
+
+What changes in this plan if the layer is accepted:
+
+- **Paths.**
+  - The package is `src/qarp/toolkits/optimization/`, declared in
+    `qarp.toolkits.__all__`. The edit to `src/qarp/__init__.py` (plan:18, plan:55-57)
+    goes away.
+  - Tests go to `tests/test_toolkits/test_optimization/`.
+  - The example goes to `examples/toolkits/optimization/`.
+  - The API page is `docs/api/qarp.toolkits.optimization.rst`.
+  - The narrative page is `docs/source/toolkits/optimization.rst`, linked from
+    `docs/source/toolkits.rst` (toolkits:154-164).
+- **Rules** (toolkits:61-85, toolkits:97-118). The plan already obeys the ones that can
+  be read off its API sketch:
+  - it defines no block or algorithm class (plan:58);
+  - it needs `QubitOperator`, `Graph`, `graph_to_cost_hamiltonian` and
+    `qubit_operator_to_graph`, all of which are in the `__all__` of `qarp.operators` or
+    `qarp.graphs`.
+
+  It must import `QubitOperator` from `qarp.operators`, never from `qarpx` (S4).
+- **The follow-up.** plan:129-134 has `QAOA` and `PCE` take the problem class directly.
+  Core would then import a toolkit type, which the layer forbids. The route is a
+  Protocol declared in core and stated in core types (toolkits:119-127).
+  `to_cost_hamiltonian() -> QubitOperator` is that plan's example, not an agreed
+  interface; designing it belongs to this plan or to its follow-up.
+
+Order: the toolkits plan has no PR yet. This plan can be revised and green-lit against it
+once it is green-lit, and the implementation lands after the toolkits PR merges, because
+`qarp/toolkits/__init__.py` and its conventions test come from there.
+
+Blocker because both paths are unreleased today, and moving a public package after a
+release is a breaking change (toolkits:43-45).
 
 ## Should fix
 
@@ -237,6 +282,40 @@ form gives `(A/4)(Σ n_i s_i)²` under the map of B2, and that the identity term
 compared too. The instance `[3, 1, 1, 2, 2, 1]` has a perfect partition, so its optimum is
 0 and ten-fold degenerate; say so, or the test will look for a unique minimum.
 
+### S9. `BinaryVariable` and `Expression` duplicate each other
+
+plan:152-162 and plan:165-172 give each class its own arithmetic operators, and the two
+sets differ. That difference is where S5's first two points come from. A variable is an
+expression with one linear term. Make `BinaryVariable` a thin subclass of `Expression`,
+or a function that returns one, and the plan has one operator set: `(y + 1) * x`,
+`sum(expressions)` and `2 * expr` then work because `x * (y + 1)` does.
+
+If the two classes stay separate, say what `BinaryVariable` carries that an `Expression`
+does not, and list the operators once for both.
+
+### S10. One file per class creates import cycles inside the package
+
+plan:13-17 and plan:53-55 put the four classes in four private modules, "matching
+`qarp.graphs`'s `_graph.py`/`_utils.py` split". `qarp.graphs` splits by concern, not by
+class. Here each module needs the next: `_variable.py` returns `Expression` and
+`Constraint` (plan:154-161), `_expression.py` returns `Constraint` (plan:171), and
+`_constraint.py` holds an `Expression` (plan:176). That works only with imports inside
+functions.
+
+Two modules follow the dependencies: the algebra (variable, expression, constraint) and
+the problem with its compile step. With S9 the algebra is one class and a constraint.
+
+### S11. The compile step has no stated home
+
+plan:71-72 keeps every conversion in `qarp.graphs`. B2 shows the binary-to-spin map is
+new code, so the plan has to say where it lives. It belongs in this package, next to
+`to_cost_hamiltonian`: `qarp.graphs` works in Ising weights throughout and has no use for
+a binary form. `to_graph()` can still call `qubit_operator_to_graph` on the result, with
+the offset of B4 documented.
+
+If Q1 is answered with a function pair for `PCE`, that is a second compile target; name
+its module in the same place.
+
 ## Nits
 
 - **N1.** plan:8-11: the Green-lit header holds the template's placeholder text. It
@@ -247,22 +326,27 @@ compared too. The instance `[3, 1, 1, 2, 2, 1]` has a perfect partition, so its 
 - **N4.** plan:31-34: `PCE` does not take a `QubitOperator` (B1). The reference
   `pce.py:405` lands inside the signature; the class starts at `:403`.
 - **N5.** plan:18: the namespace also has to be named in the `qarp` package docstring, or
-  `tests/test_conventions_exports.py:110-121` fails.
+  `tests/test_conventions_exports.py:110-121` fails. With B6 the same holds one level
+  down, for the docstring of `qarp.toolkits`.
 - **N6.** No row covers import cost. `test_import_qarp_is_thin`
   (`tests/test_conventions_exports.py:140`) catches an eager import, which is enough; say
   so in the plan.
 - **N7.** #55 edits the same docstring and `__all__` lines of `src/qarp/__init__.py`, plus
   `docs/index.rst` and `CHANGELOG.md`. The overlap is textual; whichever lands second
-  rebases.
+  rebases. With B6 only the `CHANGELOG.md` overlap is left.
 
 ## Questions for the humans
 
-- **Q1.** `PCE`: does this plan ship a function pair that evaluates the problem, or does
-  `PCE` leave the plan? Everything in B1 follows from the answer.
-- **Q2.** Tier: Structural, as B6 argues?
+- **Q1.** `PCE`: a function pair from the toolkit, a core Protocol that `PCE` accepts, or
+  `PCE` out of this plan? B1 lists what each means.
+- **Q2.** Tier. plan:6 says Standard. As a top-level package it would be Structural: the
+  tier table gives Standard as "extension of existing abstractions", plan:50 says "New
+  public package, no change to existing abstractions", and a new name in `qarp.__all__` is
+  §15 territory. As a tenant of `qarp.toolkits`, whose own plan carries the §15 edit,
+  Standard is defensible. Which, given B6 and Q4?
 - **Q3.** `==` on variables: keep the overload with a raising `__bool__`, or `.eq()`?
-- **Q4.** Does the map of B2 go into `qarp_conventions.md`? If yes, the plan names the
-  edit and the answer to Q2 is settled.
+- **Q4.** Does the map of B2 go into `qarp_conventions.md`, or into the toolkit's own
+  page? If into the conventions, the plan names the edit and Q2 is Structural.
 - **Q5.** plan:191 fixes `n_qubits == n_variables`. Is that part of the contract? It rules
   out integer and one-hot encodings later.
 
@@ -274,3 +358,5 @@ compared too. The instance `[3, 1, 1, 2, 2, 1]` has a perfect partition, so its 
   script and the existing pages.
 - `PCE` itself was not run end to end. B1 rests on its signature and on calling its
   default classical function on the instance's graph.
+- B6 rests on reading this plan's API sketch against the toolkits plan. The toolkits plan
+  is not green-lit, and its conventions test does not exist yet, so nothing was run.
