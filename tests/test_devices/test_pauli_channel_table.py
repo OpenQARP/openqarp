@@ -304,8 +304,11 @@ _THREAD_PROBE = """
 import json, numpy as np, qarpx as qx
 G = qx.GateType
 cmds = [qx.Command(G.H, 0), qx.Command(G.CX, 0, 1), qx.Command(G.Rz, 1, 0.4), qx.Command(G.H, 1)]
-t = qx.PauliChannelTable(command=np.array([0, 1, 3]), qubit=np.array([1, 0, 1]),
-                         probs=np.array([[0.1, 0.1, 0.1], [0.2, 0.0, 0.1], [0.0, 0.3, 0.0]]))
+t = qx.PauliChannelTable(
+    command=np.array([0, 1, 3], dtype=np.int64),
+    qubit=np.array([1, 0, 1], dtype=np.int64),
+    probs=np.array([[0.1, 0.1, 0.1], [0.2, 0.0, 0.1], [0.0, 0.3, 0.0]]),
+)
 r = qx.QarpSimulator().run(cmds, 2, 256, 99, pauli_channels=t)
 print(json.dumps(sorted(r.counts.items())))
 """
@@ -405,11 +408,15 @@ def test_build_rejects_invalid_rows(build, match):
 def test_float_index_array_is_a_type_error():
     with pytest.raises(TypeError):
         qx.PauliChannelTable(
-            command=np.array([0.0]), qubit=np.array([0]), probs=np.array([[0.1, 0, 0]])
+            command=np.array([0.0]),
+            qubit=np.array([0], dtype=np.int64),
+            probs=np.array([[0.1, 0, 0]]),
         )
     with pytest.raises(TypeError):
         qx.PauliChannelTable.two_qubit(
-            command=np.array([0]), qubits=np.array([[0.0, 1.0]]), probs=np.zeros((1, 15))
+            command=np.array([0], dtype=np.int64),
+            qubits=np.array([[0.0, 1.0]]),
+            probs=np.zeros((1, 15)),
         )
 
 

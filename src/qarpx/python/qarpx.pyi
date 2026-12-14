@@ -1607,7 +1607,7 @@ def _parts_digest(parts: Sequence[tuple[Sequence[Command], int]]) -> int:
 
 class PauliChannelTable:
     """
-    Per-run Pauli channels on positions of a command list, for QarpSimulator.run / batch_run.  Row k fires after commands[command[k]], after that command's NoiseModel channel; any active row puts the run on the trajectory path.  Built from NumPy arrays: int64 indices, float64 probs.  A row cannot follow a Measure or a branch marker, so measurement crosstalk goes on a following command or a Barrier.  Combine tables with +; len() counts every row.
+    Per-run Pauli channels on positions of a command list, for QarpSimulator.run / batch_run.  Row k fires after commands[command[k]], after that command's NoiseModel channel; any active row puts the run on the trajectory path.  Built from NumPy arrays: int64 indices, float64 probs.  A row cannot follow a Measure or a branch marker.  A row on a following command or a Barrier flips the qubit's state, never a recorded bit, so it is not a readout error: after a terminal Measure, counts then disagree with cbit_history on that qubit.  Combine tables with +; len() counts every row.
     """
 
     @overload
@@ -1680,7 +1680,7 @@ class QarpSimulator:
 
     def batch_run(self, commands: Sequence[Command], n_qubits: int, n_shots: int, param_sets: Sequence[Mapping[str, float]], seed: int | None = None, *, pauli_channels: Sequence[PauliChannelTable] | None = None) -> list[SamplingResult]:
         """
-        pauli_channels: one PauliChannelTable shared by every set, or one per set.
+        pauli_channels: a list, [table] shared by every set or one table per set.
         """
 
     def statevector(self, commands: Sequence[Command], n_qubits: int, *, initial_state: Annotated[NDArray[numpy.complex128], dict(shape=(None,), order='C', device='cpu', writable=False)] | None = None) -> Annotated[NDArray[numpy.complex128], dict(shape=(None,))]:

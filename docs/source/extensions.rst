@@ -88,7 +88,7 @@ each primitive, flattens its circuits and calls the engine's hooks.
      - required
      - Binds ``params``, simulates, returns ``(prim.run(results), ordinal +
        circuits sampled)``.
-   * - ``_sweep(prims, compiled_per_prim, param_sets, shots_override)``
+   * - ``_sweep(primitives, compiled_per_prim, param_sets, shots_override)``
      - required
      - ``results[set][prim]``, each set evaluated as ``_dispatch_one`` does.
        Never calls ``build()``.
@@ -203,6 +203,7 @@ Seeds below that level, such as the per-set seeds of a sweep, belong to the
 engine.  A trajectory run on ``QarpSimulator`` seeds shot *s* with ``seed + s``,
 so a parameter set seeded ``seed + 1`` would replay the previous set's shots
 shifted by one.  Derive sub-streams with ``numpy.random.SeedSequence`` instead.
+That removes the systematic overlap; chance overlaps of 32-bit seeds remain.
 Child ``i`` of a spawn does not depend on how many children are spawned, so
 ``run()`` draws what set 0 of ``batch_run`` draws:
 
@@ -258,6 +259,13 @@ Capabilities
 - ``supports_initial_state`` and ``_host_statevector_simulator`` enable
   primitives that seed the register and algorithms that read the
   statevector, such as ``QITE``.
+- An engine that sets ``supports_initial_state`` seeds each circuit with
+  ``prim.initial_state_at(n_qubits)``.  On a register wider than the block,
+  such as a device, that pads the seed with |0⟩ on the extra qubits, where
+  ``prim.initial_state`` itself would be rejected by the simulator.  A
+  routing engine also raises ``CapabilityError`` when the router placed the
+  register, that is when the initial logical→physical map is not the
+  identity.
 
 An engine that attaches noise to compiled commands compiles without
 optimisation, because an optimiser would cancel gates across the noise sites.
@@ -305,7 +313,10 @@ holds the rows of ``t`` and then those of ``u``.
 - An active table (one row with a non-zero probability) takes the per-shot
   trajectory path.  An inactive table changes nothing.
 - ``run`` rejects a row whose command index or qubit is out of range, and a row
-  after a ``Measure`` or a branch marker, with ``ValueError``.
+  after a ``Measure`` or a branch marker, with ``ValueError``.  A row on a
+  later command or a ``Barrier`` flips the qubit's state, never a recorded bit,
+  so it is not a readout error: after a terminal ``Measure``, counts then
+  disagree with ``cbit_history`` on that qubit.
 - ``batch_run`` takes a list of tables: one shared by every set, or one per set.
 
 The table is a simulator-level hook.  ``QarpEngine`` does not take one; an

@@ -20,8 +20,12 @@ TEMPLATE = Path(__file__).resolve().parents[2] / "templates" / "extension"
 CONTRACT_FLOOR = (0, 2, 1)
 
 
+def _pyproject() -> dict:
+    return tomllib.loads((TEMPLATE / "pyproject.toml").read_text())
+
+
 def _pin() -> tuple[int, int, int]:
-    project = tomllib.loads((TEMPLATE / "pyproject.toml").read_text())["project"]
+    project = _pyproject()["project"]
     (spec,) = [d for d in project["dependencies"] if d.startswith("openqarp")]
     match = re.fullmatch(r"openqarp~=(\d+)\.(\d+)\.(\d+)", spec.replace(" ", ""))
     assert match is not None, f"template pin {spec!r} is not openqarp~=X.Y.Z"
@@ -57,7 +61,8 @@ def test_template_tests_pass():
 
 def test_template_package_is_found():
     find_packages = pytest.importorskip("setuptools").find_packages
-    assert find_packages(where=TEMPLATE / "src") == ["qarp_extension_template"]
+    (where,) = _pyproject()["tool"]["setuptools"]["packages"]["find"]["where"]
+    assert find_packages(where=TEMPLATE / where) == ["qarp_extension_template"]
 
 
 def test_pin_follows_the_release_series():

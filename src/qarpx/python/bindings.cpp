@@ -1491,8 +1491,10 @@ NB_MODULE(qarpx, m) {
         "QarpSimulator.run / batch_run.  Row k fires after commands[command[k]], "
         "after that command's NoiseModel channel; any active row puts the run on "
         "the trajectory path.  Built from NumPy arrays: int64 indices, float64 "
-        "probs.  A row cannot follow a Measure or a branch marker, so measurement "
-        "crosstalk goes on a following command or a Barrier.  Combine tables "
+        "probs.  A row cannot follow a Measure or a branch marker.  A row on a "
+        "following command or a Barrier flips the qubit's state, never a recorded "
+        "bit, so it is not a readout error: after a terminal Measure, counts then "
+        "disagree with cbit_history on that qubit.  Combine tables "
         "with +; len() counts every row.")
         .def(nb::init<>(), "An empty table.")
         .def("__init__",
@@ -1575,15 +1577,15 @@ NB_MODULE(qarpx, m) {
                              const std::optional<std::vector<PauliChannelTable>>& pauli_channels) {
             if (pauli_channels && pauli_channels->empty() && !param_sets.empty())
                 throw std::invalid_argument(
-                    "QarpSimulator.batch_run: pauli_channels is empty; pass one table "
-                    "or one per parameter set");
+                    "QarpSimulator.batch_run: pauli_channels is empty; pass [table] "
+                    "or one table per parameter set");
             std::span<const PauliChannelTable> tables;
             if (pauli_channels) tables = *pauli_channels;
             nb::gil_scoped_release nogil;
             return sim.batch_run(cmds, n_qubits, n_shots, param_sets, seed, tables);
         }, "commands"_a, "n_qubits"_a, "n_shots"_a, "param_sets"_a, "seed"_a = nb::none(),
            nb::kw_only(), "pauli_channels"_a = nb::none(),
-           "pauli_channels: one PauliChannelTable shared by every set, or one per set.")
+           "pauli_channels: a list, [table] shared by every set or one table per set.")
         .def("statevector", [](const QarpSimulator& sim,
                                const std::vector<Command>& cmds,
                                int n_qubits,

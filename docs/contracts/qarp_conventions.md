@@ -644,7 +644,8 @@ How circuits run.
   `QarpSimulator.run/statevector` (only) accept an
   optional caller-supplied `initial_state` (LSB amplitudes, length `2^n`, unit norm within
   `1e-10` — rejected, never renormalised), surfaced as `initial_state=` on
-  `Sampler`/`StateVector` (seeds the ket; `CapabilityError` on other engines and routed devices).
+  `Sampler`/`StateVector` (seeds the ket; `CapabilityError` on an engine without
+  `supports_initial_state`, and when the router placed the register).
 - **Engine / primitive names.** The primitive surfaces are `Sampler` and `PrimitiveAlgorithm`;
   the in-tree engines are `QarpEngine` and `CudaqEngine`.  A third-party engine follows the
   extension contract (§20).
@@ -1169,8 +1170,8 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
   | `Engine.__init__(*, seed=None, n_shots=10_000)` | call it first | sets `_seed`, `_n_shots`, `_primitives = []` | A subclass calls it before setting its own state.  `n_shots` is a positive `int` / `np.integer` or `Shots.EXACT`; 0 or a negative integer is a `ValueError`, a `bool`, a float or another type a `TypeError`. |
   | `_compile_one(flat, block_n_qubits)` | required | raises | Returns `(commands, sim_n_qubits, layout)`; `layout` is `None` unless routing permuted the register. |
   | `_compile_stamp()` | override when compile reads settings | `(type(self),)` | Every setting `_compile_one` reads; `build(rebuild=False)` reuses circuits under an equal stamp. |
-  | `_dispatch_one(prim, compiled, ordinal, params)` | required | raises | Binds `params`, returns `(result, ordinal + seed-consuming runs)`.  `COUNTS` with finite shots: simulate each circuit, circuit `k` seeded with `_circuit_seed(ordinal + k)`, and return `prim.run(results)` in `prim.sub_blocks` order.  `COUNTS` at `Shots.EXACT` (only when `provides_amplitudes`): `prim.run` on one `ExactResult` per circuit, consuming no seed.  `AMPLITUDES` (only when declared): `prim.run_from_amplitudes(substituted_streams, simulator=sim)`.  A routing engine maps sampled results back with `qx.reindex_sampling_result` and rejects `initial_state` on a routed circuit. |
-  | `_sweep(prims, compiled_per_prim, param_sets, shots_override)` | required (abstract) | — | `results[set][prim]`, each set evaluated as `_dispatch_one` does.  Never calls `build()`; the gradient path passes rewritten copies of `compiled`. |
+  | `_dispatch_one(prim, compiled, ordinal, params)` | required | raises | Binds `params`, returns `(result, ordinal + seed-consuming runs)`.  `COUNTS` with finite shots: simulate each circuit, circuit `k` seeded with `_circuit_seed(ordinal + k)`, and return `prim.run(results)` in `prim.sub_blocks` order.  `COUNTS` at `Shots.EXACT` (only when `provides_amplitudes`): `prim.run` on one `ExactResult` per circuit, consuming no seed.  `AMPLITUDES` (only when declared): `prim.run_from_amplitudes(substituted_streams, simulator=sim)`.  A routing engine maps sampled results back with `qx.reindex_sampling_result`; one that sets `supports_initial_state` raises `CapabilityError` on a circuit whose initial logical→physical map is not the identity (§14). |
+  | `_sweep(primitives, compiled_per_prim, param_sets, shots_override)` | required (abstract) | — | `results[set][prim]`, each set evaluated as `_dispatch_one` does.  Never calls `build()`; the gradient path passes rewritten copies of `compiled`. |
   | `_post_compile_check(prim, compiled, layout)` | optional | no-op | Rejects a compiled circuit with `CapabilityError`. |
   | `_pre_run()` | optional | no-op | Per-call state sync before dispatch. |
   | `_pre_dispatch_check(prim)` | optional | no-op | Per-call rejection before dispatch. |
@@ -1178,7 +1179,7 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
   | `_host_statevector_simulator(n_qubits)` | optional | `None` | An object whose `statevector(commands, n_qubits)` returns LSB amplitudes of the uncompiled stream in logical order; it also takes `initial_state=` when the engine sets `supports_initial_state`. |
   | `provides_amplitudes` | property | `True` | `False` for an engine that cannot provide exact amplitudes, noisy or sampling-only.  While true, the engine serves `n_shots=EXACT`. |
   | `supported_consumes` | class attribute | `frozenset({COUNTS})` | The `Consumes` members the engine handles. |
-  | `supports_initial_state` | class attribute | `False` | Primitives carrying `initial_state` (§14). |
+  | `supports_initial_state` | class attribute | `False` | Primitives carrying `initial_state` (§14).  The engine seeds each circuit with `prim.initial_state_at(n_qubits)`, which pads the seed with \|0⟩ on qubits above the block; `prim.initial_state` itself is the block's width only. |
   | `gradient_methods` | class attribute | `frozenset()` | Registry names.  Parameter shift, finite differences and SPSA run through `_sweep`; adjoint also needs `_adjoint_gradients` and amplitudes.  `"default"` resolves to `"adjoint"` when eligible, else to `"parameter-shift"`, which must then be declared. |
   | `resource_modeler()` | optional | `None` | §19. |
   | `_circuit_seed(ordinal)` | call, do not override | prime stride (§14) | The per-circuit seed. |
@@ -1208,11 +1209,13 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
   `qarp` or a toolkit.
 - **Circuit `k` of a call is seeded with `_circuit_seed(ordinal + k)`.**  Seeds below that,
   such as the per-set seeds of a sweep, are the engine's: derive sub-streams with
-  `numpy.random.SeedSequence`, not `seed + k`, because a trajectory run seeds shot *s* with
-  `seed + s`.
+  `numpy.random.SeedSequence`, not `seed + k`.  A trajectory run seeds shot *s* with
+  `seed + s`, so `seed + k` replays a neighbour's shots; spawned seeds remove that
+  systematic overlap, not chance overlaps of 32-bit seeds.
 - **`qarp.testing` checks the contract.**  `check_engine(make_engine)` and
   `check_resource_modeler(modeler)` raise `AssertionError` naming the check and the clause
-  of this section it enforces.
+  of this section it enforces.  The `"group: check"` names `check_engine` returns change
+  only in a minor release.
 
 ## 21. References
 

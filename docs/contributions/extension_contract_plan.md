@@ -1,6 +1,6 @@
 # Define the extension contract: engine hooks, a per-instruction Pauli hook, a conformance kit and a template
 
-**Status:** In progress
+**Status:** Landed
 **Author:** Stefano Scali (+ Claude Code)
 **Date:** 2026-12-08
 **Tier:** Structural
@@ -25,7 +25,10 @@
   `Engine.__init__`); `src/qarp/algorithms/_composite/qite.py` (capability, not class);
   `src/qarp/testing/__init__.py`, `src/qarp/testing/_engine_checks.py`,
   `src/qarp/testing/_modeler_checks.py` (new); `src/qarp/__init__.py` (`testing`
-  namespace in `__all__` and the docstring).
+  namespace in `__all__` and the docstring); `src/qarp/engines/__init__.py`
+  (`CompiledCircuit` exported); `src/qarp/algorithms/_composite/composite_algorithm.py`
+  (the probe message `QITE` surfaces); `src/qarp/algorithms/_primitives/sampler.py`,
+  `state_vector.py` (docstrings).
 - Template: `templates/extension/` (new): `pyproject.toml`, `README.md`, `LICENSE`,
   `src/qarp_extension_template/__init__.py`,
   `src/qarp_extension_template/_engine.py`, `tests/test_engine.py`.
@@ -37,14 +40,16 @@
   `tests/test_testing/__init__.py`, `tests/test_testing/test_engine_checks.py`,
   `tests/test_testing/test_modeler_checks.py` (new),
   `tests/test_templates/__init__.py`, `tests/test_templates/test_extension_template.py`
-  (new), `tests/test_import_time.py`.
+  (new), `tests/test_import_time.py`, `tests/minimal_engine.py` (new),
+  `tests/test_algorithms/test_composite/test_montecarlo_gpu.py` (ABI literal).
 - CI: `.github/workflows/ci.yml` (the mypy job also checks the template).
 - Example: `examples/engines/mwe_extension_engine.ipynb` (new).
 - Docs: `docs/contracts/qarp_conventions.md` (*at a glance* row, §14 three bullets, §15
   three clauses, new §20 *Extension contract*, *References* renumbered §21),
   `AGENTS.md` (`CLAUDE.md` is a symlink to it: §20 in the reading list, the mypy
   command), `docs/source/extensions.rst` (new), `docs/source/engines.rst` (pointer),
-  `docs/index.rst` (toctree), `docs/api/qarp.testing.rst` (new), `CHANGELOG.md`,
+  `docs/index.rst` (toctree), `docs/api/qarp.testing.rst` (new), `docs/source/errors.rst`
+  (the rejection table), `CHANGELOG.md`,
   `RELEASING.md` (template pin step), `docs/contributions/README.md` (index row),
   `docs/contributions/to_do.md` (seed-overlap entry).
 
@@ -641,48 +646,48 @@ says otherwise.
 
 ### Phase 1 — Simulator: Pauli table and constructible result
 
-- [ ] `PauliChannelTable` (C++ header, source, umbrella include, CMake), C++ tests.
-- [ ] `QarpSimulator::run` / `batch_run` take the table; the `stochastic` flag;
-      rows applied after the `NoiseModel` channel.
-- [ ] Bindings: the table, the `pauli_channels` argument, the `SamplingResult`
+- [x] `PauliChannelTable` (C++ header, source, umbrella include, CMake), C++ tests. *(2026-12-10)*
+- [x] `QarpSimulator::run` / `batch_run` take the table; the `stochastic` flag;
+      rows applied after the `NoiseModel` channel. *(2026-12-10)*
+- [x] Bindings: the table, the `pauli_channels` argument, the `SamplingResult`
       constructor; ABI 17 → 18 in `bindings.cpp` and `_abi.py`; stub regenerated under
-      Python 3.12.
-- [ ] `tests/test_devices/test_pauli_channel_table.py`; the `SamplingResult` rows of
-      `test_extension_contract.py`.
-- [ ] §14 edits.
+      Python 3.12. *(2026-12-10)*
+- [x] `tests/test_devices/test_pauli_channel_table.py`; the `SamplingResult` rows of
+      `test_extension_contract.py`. *(2026-12-10)*
+- [x] §14 edits. *(2026-12-10)*
 
 ### Phase 2 — Engine contract
 
-- [ ] `Engine.__init__` with validation; `QarpEngine` and `CudaqEngine` call it.
-- [ ] `supported_consumes` (default `{COUNTS}`; `QarpEngine`, `CudaqEngine` and
-      `_StubEngine` declare both) and its guard; the noiseless guard and its message.
-- [ ] `QITE` capability check.
-- [ ] Hook docstrings on `Engine` (the §20 table, reserved names, internal hooks
-      marked).
-- [ ] `test_extension_contract.py` (minimal engine end to end, hook signatures,
-      `__init__` validation), `test_capability_validation.py`, `test_qite.py` additions.
-- [ ] §15 clauses, §20 *Extension contract*, *at a glance* row, *References* → §21;
-      `AGENTS.md`.
+- [x] `Engine.__init__` with validation; `QarpEngine` and `CudaqEngine` call it. *(2026-12-10)*
+- [x] `supported_consumes` (default `{COUNTS}`; `QarpEngine`, `CudaqEngine` and
+      `_StubEngine` declare both) and its guard; the noiseless guard and its message. *(2026-12-10)*
+- [x] `QITE` capability check. *(2026-12-10)*
+- [x] Hook docstrings on `Engine` (the §20 table, reserved names, internal hooks
+      marked). *(2026-12-10)*
+- [x] `test_extension_contract.py` (minimal engine end to end, hook signatures,
+      `__init__` validation), `test_capability_validation.py`, `test_qite.py` additions. *(2026-12-10)*
+- [x] §15 clauses, §20 *Extension contract*, *at a glance* row, *References* → §21;
+      `AGENTS.md`. *(2026-12-10)*
 
 ### Phase 3 — `qarp.testing`
 
-- [ ] `check_engine`, `check_resource_modeler`; `qarp.__all__` and docstring.
-- [ ] `tests/test_testing/` (passes on core engines, fails on each broken engine);
-      `tests/test_import_time.py`.
-- [ ] `docs/api/qarp.testing.rst`.
+- [x] `check_engine`, `check_resource_modeler`; `qarp.__all__` and docstring. *(2026-12-10)*
+- [x] `tests/test_testing/` (passes on core engines, fails on each broken engine);
+      `tests/test_import_time.py`. *(2026-12-10)*
+- [x] `docs/api/qarp.testing.rst`. *(2026-12-10)*
 
 ### Phase 4 — Template, guide, example, records
 
-- [ ] `templates/extension/`, `tests/test_templates/`, the mypy job.
-- [ ] `docs/source/extensions.rst`, `docs/index.rst`, the pointer in `engines.rst`.
-- [ ] `examples/engines/mwe_extension_engine.ipynb`.
-- [ ] `CHANGELOG.md` (*Added*: extension contract, `PauliChannelTable`,
+- [x] `templates/extension/`, `tests/test_templates/`, the mypy job. *(2026-12-10)*
+- [x] `docs/source/extensions.rst`, `docs/index.rst`, the pointer in `engines.rst`. *(2026-12-10)*
+- [x] `examples/engines/mwe_extension_engine.ipynb`. *(2026-12-10)*
+- [x] `CHANGELOG.md` (*Added*: extension contract, `PauliChannelTable`,
       `SamplingResult` constructor, `qarp.testing`, `Engine.supported_consumes`,
       `Engine.__init__`; *Changed*: the `QITE` capability check, the noiseless guard,
-      `n_shots` validation in `QarpEngine` and `CudaqEngine`).
-- [ ] `RELEASING.md`: the release carrying this confirms or raises the template's pin
-      and `CONTRACT_FLOOR`, and a minor release bumps the template pin.
-- [ ] `to_do.md`: the seed-overlap entry.
+      `n_shots` validation in `QarpEngine` and `CudaqEngine`). *(2026-12-10)*
+- [x] `RELEASING.md`: the release carrying this confirms or raises the template's pin
+      and `CONTRACT_FLOOR`, and a minor release bumps the template pin. *(2026-12-10)*
+- [x] `to_do.md`: the seed-overlap entry. *(2026-12-10)*
 
 ## Deviations log
 
@@ -773,3 +778,47 @@ as stated here.
   probability κ·|θ|/π.  The rate depends on the angle, so a `NoiseModel` cannot express
   it.  It declares finite differences and SPSA only, because its noise depends on the
   parameters.
+
+Found in the green-light review at `e524606`.
+
+- **Scope.** Seven files outside the green-lit Scope list are added to it:
+  `src/qarp/engines/__init__.py`, `composite_algorithm.py`, `sampler.py`,
+  `state_vector.py`, `tests/minimal_engine.py`, `test_montecarlo_gpu.py` and
+  `docs/source/errors.rst`.
+- **§15.** The clause on consumer trees reads "and `qarp` never imports any of them", a
+  rule over every consumer tree; the plan named `templates/` only.
+- **§20.**
+  - A closing bullet, "`qarp.testing` checks the contract", names `check_engine` and
+    `check_resource_modeler` and the failure they raise.
+  - The hook table drops "an engine that returns a host statevector simulator and routes
+    also overrides `_routed`": the `_routed()` row already covers any engine that
+    routes.
+  - The routed `initial_state` rejection names `CapabilityError` and the
+    `supports_initial_state` condition, and follows §14: it is refused only when the
+    initial logical→physical map is not the identity.
+  - The `supports_initial_state` row names `prim.initial_state_at(n_qubits)`, which pads
+    the seed with |0⟩ on a register wider than the block; the guide says the same.
+  - `_sweep(primitives, …)` matches the base signature, here, in the `Engine` docstring
+    and in the guide.
+- **`provides_amplitudes`.** The property docstring and the kit's clause text state the
+  new meaning.  The amplitudes and noiseless rejections give the cause the engine has:
+  an active noise model to disable, or `provides_amplitudes` False.
+- **`docs/source/errors.rst`** quotes the current messages and has rows for the
+  `supported_consumes` rejection and the widened `requires_noiseless` guard.
+- **`PauliChannelTable` docstrings.** A row on a command after a `Measure`, or on a
+  `Barrier`, flips the state, never a recorded bit, so it is not a readout error.
+  `batch_run` takes `[table]` to share one table across sets.
+- **§14.** The `initial_state` bullet refuses the seed on an engine without
+  `supports_initial_state` and when the router placed the register, as the routing
+  bullet and §20 do.
+- **§20, two more sentences.** Spawned per-set seeds remove the systematic overlap of
+  `seed + k`, not chance overlaps of 32-bit seeds.  The check names `check_engine`
+  returns change only in a minor release, since the template asserts them.
+- **`PauliChannelTable` after a terminal `Measure`.** The docstring and the guide say a
+  later row leaves counts disagreeing with `cbit_history` on that qubit.
+- **Kit and template tests.** The `check_engine` docstring no longer claims it runs
+  `check_resource_modeler`; the modeler is checked separately, as the guide shows.  The
+  template packaging test reads `where` from the template's `pyproject.toml`.
+- **Parked in `to_do.md`:** the per-set seed conventions, folded into the existing
+  seed-overlap entry; rebuilding a result with no cbits; readout error; a value check
+  for a noisy engine; and a `noiseless` capability for sampling-only engines.

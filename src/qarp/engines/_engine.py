@@ -246,7 +246,7 @@ class Engine(ABC):
       COUNTS at ``Shots.EXACT`` → ``prim.run`` over ``ExactResult``s, no
       seed; AMPLITUDES → ``prim.run_from_amplitudes(streams, simulator=sim)``.
       A routing engine reindexes sampled results to logical order.
-    * ``_sweep(prims, compiled_per_prim, param_sets, shots_override)``
+    * ``_sweep(primitives, compiled_per_prim, param_sets, shots_override)``
       (required) — ``results[set][prim]``, each set as ``_dispatch_one``.
     * ``_post_compile_check``, ``_pre_run``, ``_pre_dispatch_check``,
       ``_routed``, ``_host_statevector_simulator`` — optional, see each.
@@ -406,8 +406,8 @@ class Engine(ABC):
     @property
     def provides_amplitudes(self) -> bool:
         """Whether this engine can hand exact amplitudes to a primitive, and so
-        serve ``n_shots=qarp.EXACT``.  False for an engine whose noise cannot
-        be switched off; dynamic on ``QarpEngine``."""
+        serve ``n_shots=qarp.EXACT``.  False for any engine that cannot, noisy
+        or sampling-only; dynamic on ``QarpEngine``."""
         return True
 
     def resource_modeler(self) -> "Optional[ResourceModeler]":
@@ -741,7 +741,7 @@ class Engine(ABC):
             raise CapabilityError(
                 f"{type(prim).__name__} requires a noiseless engine: its estimator "
                 "applies an ideal-measurement inverse channel, so a noisy campaign "
-                f"would be silently biased.  Use a noiseless engine{self._noise_hint()}.  "
+                f"would be silently biased.  {self._no_amplitudes_remedy()}  "
                 "(A calibrated inverse for noisy shadows is future work — RobustShadow.)"
             )
         if (
@@ -756,10 +756,9 @@ class Engine(ABC):
         if self._needs_amplitudes(prim, shots_override) and not self.provides_amplitudes:
             raise CapabilityError(
                 f"{type(prim).__name__} requires exact amplitudes "
-                "(consumes=AMPLITUDES or n_shots=qarp.EXACT), which "
-                f"{type(self).__name__} cannot provide: amplitudes are undefined "
-                "under noise (each shot is one trajectory of a mixed state).  "
-                f"Use a sampling primitive with finite shots{self._noise_hint()}."
+                "(consumes=AMPLITUDES or n_shots=qarp.EXACT).  "
+                f"{self._no_amplitudes_remedy()}  Or use a sampling primitive "
+                "with finite shots."
             )
         if prim.initial_state is not None and not getattr(prim, "accepts_initial_state", False):
             raise CapabilityError(
@@ -781,14 +780,17 @@ class Engine(ABC):
         nm = getattr(self, "noise_model", None)
         return nm is not None and getattr(nm, "enabled", True)
 
-    def _noise_hint(self) -> str:
-        """The remedy clause of a noise rejection: name ``engine.noise_model``
-        only when the engine has an active one to disable."""
+    def _no_amplitudes_remedy(self) -> str:
+        """Why this engine serves no exact amplitudes, naming
+        ``engine.noise_model`` only when it has an active one to disable."""
         if self._noise_model_active():
-            return ", or disable the noise model (engine.noise_model.enabled = False)"
+            return (
+                "Amplitudes are undefined under noise (each shot is one trajectory "
+                "of a mixed state): disable the noise model "
+                "(engine.noise_model.enabled = False)."
+            )
         return (
-            f"; {type(self).__name__} cannot provide exact amplitudes "
-            "(provides_amplitudes is False)"
+            f"{type(self).__name__} cannot provide exact amplitudes (provides_amplitudes is False)."
         )
 
     def _validate_flat_commands(

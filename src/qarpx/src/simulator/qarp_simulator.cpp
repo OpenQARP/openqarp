@@ -1275,7 +1275,7 @@ QarpSimulator::batch_run(
             "QarpSimulator::batch_run: pauli_channels holds "
             + std::to_string(pauli_channels.size()) + " tables for "
             + std::to_string(param_sets.size())
-            + " parameter sets; pass one table or one per set");
+            + " parameter sets; pass [table] or one table per set");
     // Substitution keeps every command's gate and qubits, so each table is
     // validated once, before any set runs.
     for (std::size_t i = 0; i < pauli_channels.size(); ++i) {

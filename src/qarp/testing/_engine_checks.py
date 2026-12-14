@@ -38,7 +38,7 @@ _CLAUSES = {
     "results[set][prim] at the resolved shots, and a sampled result honours the "
     "result contract",
     "rejections": "an engine handles only the Consumes members and gradient methods it "
-    "declares, and one whose noise cannot be switched off reports "
+    "declares, and one that cannot provide exact amplitudes reports "
     "provides_amplitudes = False",
     "capabilities": "supports_initial_state seeds the register, and a host statevector "
     "simulator takes the uncompiled stream and returns LSB amplitudes in logical order",
@@ -481,8 +481,8 @@ def check_engine(
     The per-set seed check requires only that two identical ``batch_run``
     sets draw different counts: ``QarpEngine.batch_run`` steps each circuit's
     seed by one per set, which on a trajectory path shifts its per-shot
-    streams by one shot (``docs/contributions/to_do.md``).  An engine with a
-    resource modeler also runs ``check_resource_modeler`` on it.
+    streams by one shot (``docs/contributions/to_do.md``).  An engine's
+    resource modeler is checked separately, with ``check_resource_modeler``.
 
     Returns:
         The checks this engine gave nothing to try, as ``"group: check"``,
