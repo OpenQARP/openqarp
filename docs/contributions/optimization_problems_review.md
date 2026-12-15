@@ -6,9 +6,9 @@ checks the plan's claims against the code and its design against what it will me
 Findings only; the green-light is the reviewer's call. `plan:N` is a line of the plan at
 `86dc428`.
 
-It is also read against `toolkits_layer_plan.md` on branch `feature/toolkits-layer` at
-`b714519` (plan blob `43a6ff6`), which is Planned and not green-lit. `toolkits:N` is a
-line of that plan. B6 depends on it.
+It is also read against `toolkits_layer_plan.md` of Draft PR #58 (branch
+`feature/toolkits-layer` at `cf8b2fb`, plan blob `5f75c21`), which is Planned and not
+green-lit. `toolkits:N` is a line of that plan. B6 depends on it.
 
 Every number below comes from one 3-variable instance, compiled by hand and run on
 `develop`: minimise `3 x0 − 2 x1 + x2 + 4 x0 x1 − x1 x2 + 1.5` subject to
@@ -197,8 +197,8 @@ What changes in this plan if the layer is accepted:
   `to_cost_hamiltonian() -> QubitOperator` is that plan's example, not an agreed
   interface; designing it belongs to this plan or to its follow-up.
 
-Order: the toolkits plan has no PR yet. This plan can be revised and green-lit against it
-once it is green-lit, and the implementation lands after the toolkits PR merges, because
+Order: #58 is a Draft and not green-lit. This plan can be revised and green-lit against
+it once it is green-lit, and the implementation lands after #58 merges, because
 `qarp/toolkits/__init__.py` and its conventions test come from there.
 
 Blocker because both paths are unreleased today, and moving a public package after a
