@@ -196,6 +196,9 @@ class RemoteOqtopusTransport:
     (``~/.config/oqtopus/config.ini``) otherwise.  qarp reads no credential
     itself.  Jobs are submitted with ``transpiler_lib:
     None`` because qarp has already compiled for the device (§14).
+
+    ``wait_all`` rides out rate limiting, server errors and lost connections:
+    it keeps polling, at the same growing interval, until its timeout.
     """
 
     def __init__(
@@ -207,6 +210,7 @@ class RemoteOqtopusTransport:
         max_poll_interval: float = 10.0,
     ):
         try:
+            import aiohttp  # the SDK's HTTP layer; it lets these errors out unwrapped
             import oqtopus_client as oc
         except ImportError as exc:
             raise ImportError(_MISSING_SDK) from exc
@@ -218,6 +222,12 @@ class RemoteOqtopusTransport:
         self._client = oc.OqtopusClient(config)
         self._spec_cls = oc.OqtopusJobSpec
         self._api_error = oc.UserApiError
+        self._http_error = aiohttp.ClientError
+        self._connection_errors = (
+            aiohttp.ClientConnectionError,
+            aiohttp.ClientPayloadError,
+            TimeoutError,
+        )
         self._poll_interval = poll_interval
         self._poll_backoff = poll_backoff
         self._max_poll_interval = max_poll_interval
@@ -262,20 +272,39 @@ class RemoteOqtopusTransport:
         outcomes: dict[str, JobOutcome] = {}
         interval = self._poll_interval
         while True:
-            for jid in list(pending):
-                if _status_name(self._client.status(jid)) in TERMINAL_STATUSES:
-                    # Fetched only once terminal: presigned result URLs expire.
-                    outcomes[jid] = self._fetch(jid)
-                    pending.remove(jid)
+            last_error: Optional[Exception] = None
+            try:
+                for jid in list(pending):
+                    if _status_name(self._client.status(jid)) in TERMINAL_STATUSES:
+                        # Fetched only once terminal: presigned result URLs expire.
+                        outcomes[jid] = self._fetch(jid)
+                        pending.remove(jid)
+            except Exception as exc:
+                # Ends this pass: during an outage every further call would
+                # block for its own request timeout, past the deadline.
+                if not self._is_transient(exc):
+                    raise
+                last_error = exc
             if not pending:
                 return [outcomes[j] for j in job_ids]
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                cause = "" if last_error is None else f"; last error: {last_error!r}"
                 raise TimeoutError(
-                    f"RemoteOqtopusTransport: jobs still pending after {timeout}s: {pending}"
-                )
+                    f"RemoteOqtopusTransport: jobs still pending after {timeout}s: {pending}{cause}"
+                ) from last_error
             time.sleep(min(interval, remaining))
             interval = min(interval * self._poll_backoff, self._max_poll_interval)
+
+    def _is_transient(self, exc: Exception) -> bool:
+        """Whether repeating the same read can succeed."""
+        if isinstance(exc, self._api_error):
+            return exc.status_code == 429 or exc.status_code >= 500
+        # A failed result download arrives wrapped, with the HTTP error as its
+        # cause; an expired URL is one of them, and a new fetch gets a new URL.
+        return isinstance(exc, self._connection_errors) or isinstance(
+            exc.__cause__, self._http_error
+        )
 
     def _fetch(self, job_id: str) -> JobOutcome:
         job = self._client.get_job(job_id)

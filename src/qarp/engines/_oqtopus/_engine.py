@@ -118,7 +118,7 @@ class OqtopusEngine(Engine):
         logical qubit the circuit left unmeasured is measured too, into the
         next free bits, so the counts cover the register exactly as a
         simulator's do.  Either way ``c[c]`` reports a known logical qubit
-        (``_Wiring``).
+        (``_Wiring``), so two qubits measured into one bit are refused.
         A stream with a true mid-circuit operation is compiled as-is and
         refused in ``_post_compile_check``.
         """
@@ -140,6 +140,13 @@ class OqtopusEngine(Engine):
         n_cbits = max(c for _, c in pairs) + 1
         wiring: list[Optional[int]] = [None] * n_cbits
         for q, c in pairs:
+            first = wiring[c]
+            if first is not None and first != q:
+                raise CapabilityError(
+                    f"OqtopusEngine: qubits {first} and {q} are both measured into c[{c}]; "
+                    "a counts payload keeps one outcome per classical bit, so the first "
+                    "would be lost.  Measure each qubit into its own bit."
+                )
             wiring[c] = q
         cmds = list(compiled.commands) + self._measure_layer([(final[q], c) for q, c in pairs])
         return cmds, block_n_qubits, _Wiring(tuple(wiring))

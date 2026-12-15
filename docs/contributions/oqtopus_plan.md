@@ -117,7 +117,8 @@ integration cannot land without them:
   logical stream before routing and re-laid at the end on the final physical
   wire of their logical qubit (`c[c] = measure q[final(l)]`); a
   measurement-free circuit (`Sampler` kets) measures every logical qubit into
-  its own bit.  The per-circuit record the base threads through is a
+  its own bit.  Two qubits measured into one bit raise `CapabilityError` at
+  `build`: the payload keeps one outcome per bit.  The per-circuit record the base threads through is a
   `_Wiring(cbit_to_logical)`, not a `_Layout`: the service returns
   classical-register keys, whose bit order is the *cbit* order, so an
   explicitly measured circuit (`PauliAveraging` measures qubit `i` into
@@ -160,7 +161,12 @@ integration cannot land without them:
   carrying `job_id`, `status` and the service `message`.  A transport
   `TimeoutError` or `KeyboardInterrupt` during `wait` — any exception leaving
   submit or wait — cancels every outstanding job of that call before
-  re-raising.
+  re-raising.  `RemoteOqtopusTransport.wait_all` does not let a transient
+  error leave: rate limiting (429), a server error, a lost connection or a
+  failed result download ends the polling pass, and polling goes on at the
+  same growing interval until `timeout`.  Other errors (401, 404, a corrupt
+  payload) propagate at once.  `submit` is not repeated, since a lost
+  response may hide an accepted job.
 
 ### The transport boundary (§15)
 
@@ -279,7 +285,8 @@ class RemoteOqtopusTransport:         # the only module that imports oqtopus_cli
     # submit(): OqtopusJobSpec.sampling(device_id, shots, program, name,
     #           transpiler_info={"transpiler_lib": None},
     #           mitigation_info=mitigation_info) -> submit_job().job_id
-    # wait_all(): status() polling; get_job() only once terminal
+    # wait_all(): status() polling; get_job() only once terminal;
+    #             transient errors are retried until the timeout
 
 class LocalOqtopusTransport:
     """Credential-free dry run: executes each QASM 3 program on QarpSimulator."""
@@ -425,6 +432,12 @@ Public surface (§15, `__all__`): `qarp.engines.OqtopusEngine`,
    since the limit varies by device; once the record carries it,
    `OqtopusEngine` refuses an `n_shots` above it before submitting.  Tracked
    in `to_do.md`.
+9. **Recorded service response for the bit order.**  CI checks `c[0]`
+   rightmost against the API spec and the gateway docstring only; the live
+   row is the one check on a running service.  Resolution: record the raw
+   `x q[0]` response of the hosted service, transcribe it into `tests/` with
+   the device id and date, and assert the conversion on it.  Waits for that
+   response.
 
 ## Test plan
 
@@ -456,11 +469,13 @@ block) appear only as *additional* rows.
 | Routed: line topology `0–1–2`, ket `X(0)·CX(0,2)` → single key `101` (logical order) | analytic + §14 reindex rule | `…::test_routed_counts_logical_order` |
 | SWAP-forcing route (`X(1)·CX(0,1)·CX(1,2)·CX(0,2)` on the line, `initial ≠ final` asserted) → single key `011`; reading the initial map would give `101` | analytic; mutation-checked (`final → initial` fails this row alone) | `…::test_swap_forcing_route_lays_measures_on_the_final_wires` |
 | Explicit `measure(2, 0)` on the routed `X(0)·CX(0,2)` → single key `101`; an identity cbit→logical wiring would read `110` | analytic; mutation-checked | `…::test_explicit_measure_into_a_permuted_cbit_is_wired_back` |
+| `x(0)` with qubits 0 and 1 both measured into `c[0]` raises `CapabilityError` at `build`, nothing submitted; one qubit measured three times, into `c[0]`, `c[0]` and `c[1]`, returns the single key `10` | contract; analytic | `…::test_two_qubits_measured_into_one_cbit_are_refused_at_build`, `…::test_one_qubit_measured_twice_is_accepted` |
 | A symbolic circuit run with no parameters raises `ValueError` naming the symbol before any `submit` (`transport.log` empty) | contract | `…::test_unbound_symbols_are_refused_before_any_submit` |
 | Engine lays the measurement layer: a measurement-free block submits `bit[n] c;` and `c[i] = measure q[i]` for every *logical* qubit; a block measuring one qubit explicitly still measures the rest (uniform H⊗3 within 5σ) | §12.1 emission table; analytic | `…::test_measure_all_appended`, `…::test_partially_measured_block_still_reports_every_qubit` |
 | Transport whose `cancel` raises → the original `TimeoutError` still propagates; circuits compiled by another engine reused with `rebuild=False` are recompiled here (stamp mismatch), measurement layer included | contract; analytic `sin²(θ/2)` | `…::test_failed_cancel_does_not_mask_the_timeout`, `…::test_foreign_compiled_circuits_are_recompiled` |
 | `RemoteOqtopusTransport()` with `OQTOPUS_URL` set and no config file resolves the env; `cancel` swallows transport errors | contract | `test_oqtopus_transport.py` |
 | `counts_to_sampling_result(..., mitigated=True)` on `{"00": 499, "11": 498}` at 1000 shots keeps both counts and reports 997 shots; a total above `n_shots` still raises; the engine with `mitigation_info` set normalises a one-short payload over the returned total, and without it refuses the same payload | the oqtopus-engine mitigator's `int(p·shots)` per key; analytic; mutation-checked | `test_oqtopus_transport.py::test_mitigated_counts_take_the_returned_total_as_shots`, `…::test_mitigated_counts_above_the_shot_count_are_refused`, `test_oqtopus_engine.py::test_mitigated_shortfall_is_normalised_over_the_returned_total`, `…::test_unmitigated_shortfall_is_refused` |
+| `RemoteOqtopusTransport.wait_all` returns every outcome when `status` or `get_job` fails twice with 429, 5xx, a dropped connection, a request timeout or a failed download; 400, 401, 404 and a corrupt archive propagate after one call; an outage past the deadline raises `TimeoutError` naming the last error | contract; the SDK's own exception types | `test_oqtopus_transport.py::test_remote_transport_wait_rides_out_transient_errors`, `…::test_remote_transport_wait_raises_permanent_errors_at_once`, `…::test_remote_transport_outage_ends_at_the_timeout_naming_the_error` |
 | `RemoteOqtopusTransport` refuses a fractional count at fetch with `ValueError` naming mitigation; an integral float is accepted as `int` | contract (open item 4) | `…::test_remote_transport_rejects_fractional_counts`, `…::test_remote_transport_accepts_integral_float_counts` |
 | `batch_run` over 3 parameter sets: `len(transport.log["submit"]) == 3 × n_circuits`, one `wait_all`; per-set values equal `run()` at the same params within 5σ | structural + analytic (`cos θ` rows) | `…::test_sweep_submits_all_then_waits` |
 | Parameter-shift VQE, 1 qubit, `H = Z`, ansatz `Ry(θ)`: converges to `θ ≈ π`, energy `−1 ± 5σ` | analytic minimum | `…::test_vqe_one_qubit_parameter_shift` |
@@ -624,3 +639,8 @@ Declared during implementation and folded into the sections above:
   also matches a three-dot relative import from the subpackage,
   `docs/source/qarp_philosophy.rst` names the engine in the execution layer,
   and `CHANGELOG.md` carries the entry.
+- **OQTOPUS team review of the branch.**  Two qubits measured into one
+  classical bit are refused at `build`, and `wait_all` polls through transient
+  errors instead of cancelling the call's jobs.  The SDK alone retries a 5xx
+  three times within a second and neither a 429 nor a refused connection.
+  The recorded bit-order response is open item 9.

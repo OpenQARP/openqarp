@@ -24,7 +24,9 @@ All notable changes to OpenQARP are recorded here. The format follows
   engines page and `examples/engines/mwe_oqtopus.ipynb`.
 - `qarp.engines.RemoteOqtopusTransport`, the default transport, over the
   `oqtopus-client` SDK that the new `oqtopus` extra installs
-  (`pip install "openqarp[oqtopus]"`); `LocalOqtopusTransport`, which runs
+  (`pip install "openqarp[oqtopus]"`), which keeps polling through rate
+  limiting, server errors and lost connections until the engine's `timeout`;
+  `LocalOqtopusTransport`, which runs
   the same programs on the local simulator with no extra and no credential;
   and the `OqtopusTransport` protocol both implement.
 - `qarp.devices.device_from_oqtopus`: a `Device` from the service's

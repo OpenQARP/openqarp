@@ -258,11 +258,15 @@ what the example notebook uses:
 What a remote device cannot do is refused with :class:`~qarp.errors.CapabilityError`
 before any job is submitted: ``StateVector`` and every other amplitude consumer,
 ``n_shots=qarp.EXACT``, ``initial_state=``, mid-circuit measurement, reset and
-classical control, and the adjoint gradient.  A job the service fails or cancels raises
+classical control, two qubits measured into the same classical bit, and the
+adjoint gradient.  A job the service fails or cancels raises
 :class:`~qarp.errors.RemoteJobError`, carrying ``job_id``, ``status`` and the
 service message.  Any error raised while a call's jobs are submitted or awaited,
 a timeout or an interrupt included, cancels every outstanding job of that call
-before it propagates.  There is no ``seed`` — hardware
+before it propagates.  While waiting, the remote transport does not treat rate
+limiting, a server error or a lost connection as a failure: it keeps polling
+until ``timeout``, and the ``TimeoutError`` then names the last error.  There
+is no ``seed`` — hardware
 randomness is not seedable — and no ``device=``: the device is fetched, never
 passed.  ``mitigation_info=`` is forwarded verbatim on every job for the
 service's readout mitigation (``{"ro_error_mitigation": "pseudo_inverse"}``).

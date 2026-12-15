@@ -154,6 +154,30 @@ def test_explicit_measure_into_a_permuted_cbit_is_wired_back():
     assert eng.run()[0] == {(1, 0, 1): 1.0}
 
 
+def test_two_qubits_measured_into_one_cbit_are_refused_at_build():
+    """``c[0]`` holds one outcome, so the other qubit's would be lost: the state
+    ``x(0) |00⟩ = |10⟩`` would be reported as ``(0, 0)``."""
+    transport = LocalOqtopusTransport(n_qubits=2, seed=1)
+    eng = OqtopusEngine("local", transport=transport, n_shots=10)
+    b = SimpleBlock(2, name="shared_cbit")
+    b.x(0).measure(0, 0).measure(1, 0)
+    b.build()
+    with pytest.raises(CapabilityError, match=r"qubits 0 and 1 .* c\[0\]"):
+        eng.build([Sampler(ket=b)])
+    assert _submits(transport) == []
+
+
+def test_one_qubit_measured_twice_is_accepted():
+    """Repeating a terminal measurement loses no outcome, into the same cbit or
+    another one (analytic: x(0) |00⟩ = |10⟩)."""
+    b = SimpleBlock(2, name="repeated")
+    b.x(0).measure(0, 0).measure(0, 0).measure(0, 1)
+    b.build()
+    eng = _engine(2, n_shots=10)
+    eng.build([Sampler(ket=b)])
+    assert eng.run()[0] == {(1, 0): 1.0}
+
+
 def test_unbound_symbols_are_refused_before_any_submit():
     """A symbolic circuit with no parameters bound never reaches the service:
     the remote transport cannot evaluate ``input float`` declarations, and a

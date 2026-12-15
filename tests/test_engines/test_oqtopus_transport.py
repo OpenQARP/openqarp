@@ -7,6 +7,8 @@ statistics for the local transport, and the SDK's own ``to_model()`` for the
 remote transport (``importorskip``).  Blocks are built inside tests.
 """
 
+import pytest
+
 import qarpx as qx
 from qarp.engines._oqtopus._result import counts_to_sampling_result
 
@@ -35,15 +37,11 @@ def test_counts_wiring_maps_cbits_to_logical_qubits():
 
 
 def test_counts_rejects_wrong_key_width():
-    import pytest
-
     with pytest.raises(ValueError, match="n_qubits"):
         counts_to_sampling_result({"001": 5}, n_qubits=2, n_shots=5)
 
 
 def test_counts_rejects_shot_mismatch():
-    import pytest
-
     with pytest.raises(ValueError, match="n_shots"):
         counts_to_sampling_result({"00": 5}, n_qubits=2, n_shots=6)
 
@@ -57,8 +55,6 @@ def test_mitigated_counts_take_the_returned_total_as_shots():
 
 
 def test_mitigated_counts_above_the_shot_count_are_refused():
-    import pytest
-
     with pytest.raises(ValueError, match="n_shots"):
         counts_to_sampling_result({"00": 7}, n_qubits=2, n_shots=6, mitigated=True)
 
@@ -151,8 +147,6 @@ def test_local_device_info_passthrough():
 
 
 def test_local_requires_a_width():
-    import pytest
-
     from qarp.engines import LocalOqtopusTransport
 
     with pytest.raises(ValueError, match="n_qubits"):
@@ -184,8 +178,6 @@ def test_local_keeps_the_cbit_wiring_under_compaction():
 
 
 def test_local_refuses_a_wire_beyond_the_declared_register():
-    import pytest
-
     t = _local(n=3)
     prog = _wide("x q[5];\nc[0] = measure q[5];\n", n=3, n_cbits=1)
     with pytest.raises(ValueError, match="register"):
@@ -198,8 +190,6 @@ def test_local_refuses_a_wire_beyond_the_declared_register():
 def test_remote_transport_missing_sdk_names_the_extra(monkeypatch):
     import sys
 
-    import pytest
-
     from qarp.engines import RemoteOqtopusTransport
 
     monkeypatch.setitem(sys.modules, "oqtopus_client", None)
@@ -208,8 +198,6 @@ def test_remote_transport_missing_sdk_names_the_extra(monkeypatch):
 
 
 def test_remote_transport_submit_builds_a_sampling_spec(monkeypatch):
-    import pytest
-
     oc = pytest.importorskip("oqtopus_client")
     from qarp.engines import RemoteOqtopusTransport
 
@@ -242,8 +230,6 @@ def test_remote_transport_submit_builds_a_sampling_spec(monkeypatch):
 
 
 def test_remote_transport_wait_polls_then_fetches_once(monkeypatch):
-    import pytest
-
     oc = pytest.importorskip("oqtopus_client")
     from qarp.engines import RemoteOqtopusTransport
 
@@ -282,8 +268,6 @@ def test_remote_transport_wait_polls_then_fetches_once(monkeypatch):
 
 
 def test_remote_transport_wait_times_out(monkeypatch):
-    import pytest
-
     oc = pytest.importorskip("oqtopus_client")
     from qarp.engines import RemoteOqtopusTransport
 
@@ -293,6 +277,79 @@ def test_remote_transport_wait_times_out(monkeypatch):
     monkeypatch.setattr(t._client, "status", lambda jid: oc.rest.models.JobsJobStatus.RUNNING)
     with pytest.raises(TimeoutError, match="a"):
         t.wait_all(["a"], timeout=0.05)
+
+
+def _client_error(kind):
+    """The exception the SDK lets out of ``status`` / ``get_job`` for ``kind``."""
+    import aiohttp
+    import oqtopus_client as oc
+    from oqtopus_client.services.storage import OqtopusStorageError
+
+    if isinstance(kind, int):
+        return oc.UserApiError(kind, "refused")
+    if kind == "download":
+        exc = OqtopusStorageError("Network error during download")
+        exc.__cause__ = aiohttp.ClientPayloadError("truncated")
+        return exc
+    if kind == "corrupt":
+        return OqtopusStorageError("Invalid ZIP file")
+    return {
+        "dropped": aiohttp.ServerDisconnectedError,
+        "timeout": TimeoutError,
+    }[kind]()
+
+
+def _flaky_transport(monkeypatch, *, call, kind, failures):
+    """A remote transport over two finished jobs whose client raises ``kind``
+    from the first ``failures`` uses of ``call``; returns it with the call log."""
+    import oqtopus_client as oc
+
+    from qarp.engines import RemoteOqtopusTransport
+
+    t = RemoteOqtopusTransport(
+        oc.OqtopusConfig(url="http://127.0.0.1:1", api_token="t"), poll_interval=0.0
+    )
+    _succeeded_client(monkeypatch, t, {"00": 3, "11": 2})
+    calls = []
+    answer = getattr(t._client, call)
+
+    def flaky(jid):
+        calls.append(jid)
+        if len(calls) <= failures:
+            raise _client_error(kind)
+        return answer(jid)
+
+    monkeypatch.setattr(t._client, call, flaky)
+    return t, calls
+
+
+@pytest.mark.parametrize("call", ["status", "get_job"])
+@pytest.mark.parametrize("kind", [429, 500, 503, "dropped", "timeout", "download"])
+def test_remote_transport_wait_rides_out_transient_errors(monkeypatch, call, kind):
+    pytest.importorskip("oqtopus_client")
+    t, calls = _flaky_transport(monkeypatch, call=call, kind=kind, failures=2)
+    outcomes = t.wait_all(["a", "b"], timeout=5.0)
+    assert [o["job_id"] for o in outcomes] == ["a", "b"]
+    assert all(o["counts"] == {"00": 3, "11": 2} for o in outcomes)
+    assert calls == ["a", "a", "a", "b"]
+
+
+@pytest.mark.parametrize("call", ["status", "get_job"])
+@pytest.mark.parametrize("kind", [400, 401, 404, "corrupt"])
+def test_remote_transport_wait_raises_permanent_errors_at_once(monkeypatch, call, kind):
+    pytest.importorskip("oqtopus_client")
+    t, calls = _flaky_transport(monkeypatch, call=call, kind=kind, failures=1)
+    with pytest.raises(type(_client_error(kind))):
+        t.wait_all(["a", "b"], timeout=5.0)
+    assert calls == ["a"]
+
+
+def test_remote_transport_outage_ends_at_the_timeout_naming_the_error(monkeypatch):
+    oc = pytest.importorskip("oqtopus_client")
+    t, _ = _flaky_transport(monkeypatch, call="status", kind=503, failures=10**9)
+    with pytest.raises(TimeoutError, match="HTTP 503") as info:
+        t.wait_all(["a"], timeout=0.05)
+    assert isinstance(info.value.__cause__, oc.UserApiError)
 
 
 def _succeeded_client(monkeypatch, t, counts):
@@ -311,8 +368,6 @@ def _succeeded_client(monkeypatch, t, counts):
 def test_remote_transport_rejects_fractional_counts(monkeypatch):
     """Plan open item 4: readout mitigation can return real-valued counts; they
     are refused at fetch, naming the cause, never truncated into a shot-sum error."""
-    import pytest
-
     oc = pytest.importorskip("oqtopus_client")
     from qarp.engines import RemoteOqtopusTransport
 
@@ -325,8 +380,6 @@ def test_remote_transport_rejects_fractional_counts(monkeypatch):
 
 
 def test_remote_transport_accepts_integral_float_counts(monkeypatch):
-    import pytest
-
     oc = pytest.importorskip("oqtopus_client")
     from qarp.engines import RemoteOqtopusTransport
 
@@ -354,8 +407,6 @@ def test_importing_qarp_engines_does_not_import_the_sdk():
 
 
 def test_remote_transport_resolves_env_before_config_file(monkeypatch, tmp_path):
-    import pytest
-
     pytest.importorskip("oqtopus_client")
     from qarp.engines import RemoteOqtopusTransport
 
@@ -366,8 +417,6 @@ def test_remote_transport_resolves_env_before_config_file(monkeypatch, tmp_path)
 
 
 def test_remote_transport_cancel_swallows_transport_errors(monkeypatch):
-    import pytest
-
     oc = pytest.importorskip("oqtopus_client")
     from qarp.engines import RemoteOqtopusTransport
 
