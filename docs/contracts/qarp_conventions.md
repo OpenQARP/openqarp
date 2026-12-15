@@ -565,13 +565,13 @@ above.
   `target_qubits`, or `qarp.blocks.Repeat(block, count)` — and must do so before `build()`,
   building only the parts.  The override promises that the parts in order are the block's
   gate stream; `QPEBlock`, `DOSQPEBlock` and `IQPERoundBlock` declare theirs and add their
-  children from the same list.  Structured execution (§14) lowers a declaration without the block's gate stream
-  and plans a built block from it in place of its children.  An unbuilt block's declaration
-  is trusted as lowered; a built block's is checked against its gates (the parts' placed
-  streams, a `Repeat` that many times, digest like the block's span in its own frame) and
-  ignored when it differs or names an unbuilt part.  Every overriding class is registered in
-  `tests/test_blocks/test_structure.py`, whose completeness guard fails on an unregistered
-  one, and is checked there against its `unitary_matrix()`.
+  children from the same list.  Structured execution (§14) lowers a declaration without the
+  block's gate stream and plans a built block from it in place of its children.  An unbuilt
+  block's declaration is trusted as lowered; a built block's is checked against its gates
+  (the parts' placed streams, a `Repeat` that many times, digest like the block's span in
+  its own frame) and ignored when it differs or names an unbuilt part.  Every overriding
+  class is registered in `tests/test_blocks/test_structure.py`, whose completeness guard
+  fails on an unregistered one, and is checked there against its `unitary_matrix()`.
 
 ## 14. Engine, device & execution conventions
 
@@ -730,14 +730,15 @@ How circuits run.
   themselves) are enumerated and tracked, every other command is sliced at their value, and
   the at most 10 remaining qubits are simulated, accepted only when every column is a basis
   state with amplitude 1, both within `1e-10` (phase included, EQ-2) — a span closer than
-  that to a permutation runs as the exact permutation.  A repeat lowered to one table must
-  hold within `1e-10 / count`, but never below 16 machine epsilons (3.6e-15), where refusing
-  would leave a walk per copy, so its snapped error stays within `1e-10` up to a count of
-  about 2.8e4 and within `count · 3.6e-15` beyond; a ladder's `U` must hold within
-  `1e-10 / count` for its largest power, with no floor, else it runs as `ControlledPowers`.
-  A repeat walked copy by copy snaps each copy at `1e-10`; a `Dense` kernel; its children, where a run
-  of the same single-controlled `C-U` becomes one `ControlledPowers` kernel, whose powers
-  stay unitary within 2^8 machine epsilons at any exponent; else `Gates`.
+  that to a permutation runs as the exact permutation; a `Dense` kernel; its children, where
+  a run of the same single-controlled `C-U` becomes one `ControlledPowers` kernel; else
+  `Gates`.  A repeat lowered to one table must hold within `1e-10 / count`, but never below
+  its span's rounding, one machine epsilon per gate and at least 16 (3.6e-15), where refusing
+  would leave a walk per copy, nor above `1e-10`; its snapped error stays within the larger
+  of `1e-10` and `count` times that floor.  A repeat walked copy by copy snaps each copy at
+  `1e-10`.  A ladder's `U` must hold within `1e-10 / count` for its largest power, with no
+  floor, else it runs as `ControlledPowers`, whose powers stay unitary within 2^8 machine
+  epsilons at any exponent.
   A daggered node is walked as its children in reverse with each span daggered: a declared
   `classical_action` and a lifted controlled inner give their inverse tables, a ladder's `U`
   is the daggered inner stream, and a `structure()` declaration is not read under a dagger.

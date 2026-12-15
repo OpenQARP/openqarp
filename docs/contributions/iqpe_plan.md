@@ -28,7 +28,8 @@
   `tests/test_sampling_distribution.py`,
   `tests/test_engines/test_capability_validation.py`,
   `docs/contracts/qarp_conventions.md` (§14 *One result contract*, capability
-  list), `docs/source/algorithms.rst`, `docs/source/blocks.rst`,
+  list; §13 and §14 *Structured execution* in review, see the Deviations
+  log), `docs/source/algorithms.rst`, `docs/source/blocks.rst`,
   `docs/source/errors.rst` (capability table),
   `docs/source/tutorial.rst` (phase-estimation table),
   `docs/source/configuration.rst` (structured-execution paragraph; declared
@@ -538,10 +539,12 @@ Settled in review (numerics and architecture peer reviews of this plan):
   even when repeated, so a near-identity `U` raised to a large power lost its
   phase.  `permutation_table` takes a `tolerance` (binding and stub updated,
   ABI 18), the planner asks for `1e-10 / count` for a repeated span or a
-  ladder's `U`; a repeat lowered to one table never goes below 16 machine
-  epsilons (so float-rounded permutations such as `H·Z·H` keep their fast
-  path), the ladder refusal has no floor (its alternative, `ControlledPowers`,
-  is exact for a tiny angle), and §14 states the rule and its bound.  A
+  ladder's `U`; a repeat lowered to one table never goes below its span's
+  rounding, one machine epsilon per gate and at least 16, nor above `1e-10`
+  (so permutations built from rounded gates, `H·Z·H` or 25 Clifford+T
+  Toffolis 1e-14 off, keep their fast path), the ladder refusal has no floor
+  (its alternative, `ControlledPowers`, is exact for a tiny angle), and §14
+  states the rule and its bound.  A
   repeat walked copy by copy still snaps each copy at `1e-10`.  The polar
   step runs every 8 squarings, which keeps the departure from unitarity
   below 2^8 rounding units at a quarter of the extra cost.
@@ -558,3 +561,6 @@ Settled in review (numerics and architecture peer reviews of this plan):
   without it still builds.
 - Review: the docs state the odd-`n_shots` advice, how one wrong early vote
   propagates, the loop rebuilding the engine every round, and both caps.
+- Review: the IQPE docs say that many bits need a `U` on at most 12 qubits:
+  a wider one walks its power copy by copy, or snaps to a permutation within
+  its rounding, so a phase within that rounding reads as 0.

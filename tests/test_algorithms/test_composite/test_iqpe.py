@@ -342,6 +342,16 @@ def test_loop_reads_a_dyadic_phase_at_the_bit_limit(phi):
     assert iqpe.run() == phi
 
 
+@pytest.mark.parametrize("n_bits", [12, 20])
+def test_loop_reads_a_non_dyadic_phase_through_large_powers(n_bits):
+    """Rounds with power 2**8 and above run on polar-corrected squares, whose
+    phase every later correction depends on: a step that kept the norm but
+    inverted the square would still pass the bit-limit tests."""
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(0.3), qarp.EXACT, n_bits=n_bits)
+    iqpe.run()
+    assert iqpe.phase_bin == round(0.3 * 2**n_bits) % 2**n_bits
+
+
 @pytest.mark.parametrize("n_shots", [0, -3])
 def test_no_shots_rejected_at_build(n_shots):
     iqpe = IQPE(
@@ -349,6 +359,22 @@ def test_no_shots_rejected_at_build(n_shots):
     )
     with pytest.raises(ValueError, match="at least one shot"):
         iqpe.build()
+
+
+def test_a_round_without_shots_raises():
+    iqpe = IQPE(
+        ComputationalBasisStateBlock([1]), _phase_u(0.25), M, engine=QarpEngine(n_shots=0)
+    ).build()
+    with pytest.raises(ValueError, match="round 0 drew no shots"):
+        iqpe.run()
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_dynamic_is_fixed_at_construction(dynamic):
+    iqpe = IQPE(ComputationalBasisStateBlock([1]), _phase_u(0.25), M, dynamic=dynamic)
+    assert iqpe.dynamic is dynamic
+    with pytest.raises(AttributeError):
+        iqpe.dynamic = not dynamic  # type: ignore[misc]
 
 
 def test_dynamic_run_after_a_foreign_build_raises():

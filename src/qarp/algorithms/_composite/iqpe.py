@@ -31,24 +31,28 @@ class IQPE(CompositeAlgorithm):
     With ``U|ψ⟩ = e^{2πiφ}|ψ⟩``, round ``r`` applies the controlled ``U``
     ``2**(n_bits-1-r)`` times and reads bit ``r`` of the label
     ``y = Σ_r b_r 2**r``, least significant first, after a phase correction
-    removing the bits already read; the estimate is ``y / 2**n_bits``.
+    removing the bits already read; the estimate is ``y / 2**n_bits``.  Both
+    modes record ``phase``, ``phase_bin`` and ``bits``.
 
     **Classical loop** (default).  Each round is its own circuit, built from
     the outcomes of the rounds before it, and its bit is the majority vote
     over that round's shots (1 iff outcome 1 has probability above 1/2), so
     ``n_shots`` is per round.  Under ``n_shots=qarp.EXACT`` an eigenstate
     gives the grid point circularly nearest ``φ`` (either neighbour at an
-    exact tie).  Every round prepares the probe afresh, so its
-    bit is a vote over the probe's eigenphases weighted by their overlaps: the
-    probe must be an eigenstate of ``U``, or overlap one dominantly, or the
-    estimate can lie far from every eigenphase.  A wrong vote in an early
-    round corrupts every later bit, so the error is not bounded by that bit's
-    weight; an odd ``n_shots`` avoids ties.  The rounds are compiled in
-    ``run()``, which rebuilds the engine every round and so replaces anything
-    built on it before.  At most 52 bits, the precision of a float64 phase;
-    at the last few bits a phase within a few percent of a grid cell from a
-    midpoint can read as the farther neighbour.
-    Results: ``bits``, ``round_distributions``, ``round_probabilities``.
+    exact tie).  Every round prepares the probe afresh, so its bit is a vote
+    over the probe's eigenphases weighted by their overlaps: the probe must be
+    an eigenstate of ``U``, or overlap one dominantly, or the estimate can lie
+    far from every eigenphase.  A wrong vote in an early round corrupts every
+    later bit, so the error is not bounded by that bit's weight; an odd
+    ``n_shots`` avoids ties.  The rounds are compiled in ``run()``, which
+    rebuilds the engine every round and so replaces anything built on it
+    before.  At most 52 bits, the precision of a float64 phase; at the last
+    few bits a phase within a few percent of a grid cell from a midpoint can
+    read as the farther neighbour.  Many bits need a ``U`` on at most 12
+    qubits: a wider one repeats its power copy by copy, unless ``U`` lies
+    within its rounding of a permutation and is snapped to it, so a phase
+    within that rounding reads as 0.
+    Results: ``round_distributions``, ``round_probabilities``.
 
     **Dynamic circuit** (``dynamic=True``).  One :class:`IQPEBlock`: the
     ancilla is measured, reset and reused, and the corrections are
@@ -61,7 +65,7 @@ class IQPE(CompositeAlgorithm):
     and ``run()`` raises if another algorithm has rebuilt the engine since.
     At most 20 bits: the circuit holds ``2**n_bits - 1`` controlled
     applications.
-    Results: ``bits``, ``distribution``, ``result_probability``.
+    Results: ``distribution``, ``result_probability``.
 
     References: Kitaev, arXiv:quant-ph/9511026; Dobšíček, Johansson,
     Shumeiko and Wendin, Phys. Rev. A 76, 030306(R) (2007); Griffiths and
@@ -153,8 +157,8 @@ class IQPE(CompositeAlgorithm):
         """Run the rounds and return the phase estimate ``y / 2**n_bits``."""
         if not self._built:
             raise ValueError("IQPE not built. Call build() before run().")
+        sampler = cast(Sampler, self.primitive)
         if self._dynamic:
-            sampler = cast(Sampler, self.primitive)
             results = self.engine.run()
             # Another algorithm built on this engine since build() replaces
             # its primitives; our sampler then never ran.
@@ -166,7 +170,6 @@ class IQPE(CompositeAlgorithm):
             self.distribution = cast(SamplingDistribution, results[0])
             modal, self.result_probability = self.distribution.most_likely()
             return self._record(modal)
-        sampler = cast(Sampler, self.primitive)
         bits: list[int] = []
         distributions: list[SamplingDistribution] = []
         probabilities: list[float] = []

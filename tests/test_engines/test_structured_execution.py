@@ -1363,3 +1363,46 @@ def test_a_rounded_permutation_repeated_many_times_stays_one_table():
     assert plan is not None and plan.kinds() == ["permutation"]
     out = qx.QarpSimulator().program_statevector(plan.program(), 1)
     np.testing.assert_allclose(np.abs(np.asarray(out)) ** 2, [0.0, 1.0], atol=1e-12)
+
+
+def test_a_deep_rounded_permutation_repeated_many_times_stays_one_table():
+    """25 Clifford+T Toffolis, conjugated to fire on |00>, sit 1e-14 from the
+    permutation, more than 16 epsilons: the floor grows with the gate count,
+    so 2**14 + 1 repeats still plan as one table (|000> to |100>)."""
+    tof = SimpleBlock(3, name="CCX25")
+    tof.x(0)
+    tof.x(1)
+    for _ in range(25):
+        tof.h(2)
+        tof.cx(1, 2)
+        tof.tdg(2)
+        tof.cx(0, 2)
+        tof.t(2)
+        tof.cx(1, 2)
+        tof.tdg(2)
+        tof.cx(0, 2)
+        tof.t(1)
+        tof.t(2)
+        tof.h(2)
+        tof.cx(0, 1)
+        tof.t(0)
+        tof.tdg(1)
+        tof.cx(0, 1)
+    tof.x(0)
+    tof.x(1)
+    plan = _program.plan_structure(_Repeated(tof.build(), 2**14 + 1), 3)
+    assert plan is not None and plan.kinds() == ["permutation"]
+    out = qx.QarpSimulator().program_statevector(plan.program(), 3)
+    expected = np.zeros(8)
+    expected[4] = 1.0
+    np.testing.assert_allclose(np.abs(np.asarray(out)) ** 2, expected, atol=1e-12)
+
+
+def test_the_rounding_floor_never_exceeds_the_permutation_tolerance():
+    """500,000 gates put the per-gate floor above 1e-10: a span 1.05e-10 from
+    the identity must still be refused as a permutation, as §14 states."""
+    tiny = SimpleBlock(1, name="Tiny")
+    for _ in range(500_000):
+        tiny.p(0, 1.05e-10 / 500_000)
+    plan = _program.plan_structure(_Repeated(tiny.build(), 1), 1)
+    assert plan is None or "permutation" not in plan.kinds()

@@ -54,16 +54,17 @@ All notable changes to OpenQARP are recorded here. The format follows
 - Controlled powers lost normalisation at large exponents.  The kernel built
   `U^(2^b)` by repeated squaring, which doubles the departure from unitarity
   at each step: probabilities summed to 1.00002 at exponent 2^40, 1.02 at
-  2^50 and overflowed past 2^60.  Every eighth square is now projected back
-  onto the unitaries, so powers stay unitary within 2^8 machine epsilons at
-  any exponent.
+  2^50 and grew without bound beyond.  Every eighth square is now projected
+  back onto the unitaries, so powers stay unitary within 2^8 machine
+  epsilons at any exponent.
 - A block within `1e-10` of a permutation ran as that permutation even when
   repeated: a near-identity `U` raised to a large power lost a phase that
   the power makes large.  A controlled `U` repeated as a ladder must now
   hold within `1e-10` divided by its largest power to run as a permutation,
   else it runs as a controlled-powers kernel; a repeat lowered to one table
-  must hold within `1e-10` divided by the count, but not below 3.6e-15,
-  since refusing would walk every copy.
+  must hold within `1e-10` divided by the count, but not below its own
+  rounding (one machine epsilon per gate, at least 16), since refusing
+  would walk every copy, and never above `1e-10`.
 - Circuit plots of hybrid programs.  `plot()` raised `ValueError` for a block
   with a gate or a reset after a measurement, or with a qubit measured
   twice, and drew every measurement in the last column.  Measurements are

@@ -35,9 +35,10 @@ K_DENSE = 8
 K_POWERS = 12
 # Widest table a permutation kernel (or a composition of them) may span.
 MAX_COMPOSE_QUBITS = 26
-# Deviation a permutation built from rounded gates (H·Z·H) shows anyway:
-# 16 machine epsilons, 3.6e-15.
-_ROUNDING_TOLERANCE = 16 * float(np.finfo(np.float64).eps)
+# Deviation a permutation built from rounded gates shows anyway: one machine
+# epsilon per gate, never below 16 (3.6e-15, which covers H·Z·H).
+_EPS = float(np.finfo(np.float64).eps)
+_MIN_ROUNDING_GATES = 16
 # Narrower registers always take the gate path: planning costs more than a
 # handful of 2^n sweeps saves there.
 MIN_QUBITS = 12
@@ -441,14 +442,14 @@ class _Planner:
     ) -> Optional[Permutation]:
         if len(touched) > MAX_COMPOSE_QUBITS:
             return None
-        # Keyed in the span's own frame: repeats placed elsewhere share a table.
-        # A span snapped to a table is off by up to the tolerance per
-        # application, so one applied ``count`` times must hold within the
-        # tolerance over the count.  ``floor`` keeps it at rounding, where
-        # refusing would leave only a walk per copy.
-        tolerance = qx._PERMUTATION_TOLERANCE / count
+        # A snap errs by up to the tolerance per application, hence the
+        # division by the count; ``floor`` stops at the span's rounding, below
+        # which refusing would leave only a walk per copy, and never above base.
+        base = qx._PERMUTATION_TOLERANCE
+        tolerance = base / count
         if floor:
-            tolerance = max(tolerance, _ROUNDING_TOLERANCE)
+            tolerance = min(base, max(tolerance, max(_MIN_ROUNDING_GATES, len(span)) * _EPS))
+        # Keyed in the span's own frame: repeats placed elsewhere share a table.
         key = (qx._local_commands_digest(span, touched), len(touched), tolerance)
         if key not in self._tables:
             self._tables[key] = qx._permutation_table(

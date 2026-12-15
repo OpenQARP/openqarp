@@ -1217,10 +1217,9 @@ QPE needs :math:`n + m`.
   eigenstate gives the grid point nearest :math:`\phi`.  It reads at most 52 bits, the precision of a float64 phase.
   :code:`run()` rebuilds the engine every round, so build any other algorithm sharing the engine after it.  Many bits
   stay cheap only where each controlled power runs as one kernel: a :code:`QarpEngine` without a device, with
-  :code:`structured` on, a bound unitary on at most 12 qubits.  Elsewhere the power is built gate by gate, and the cost
-  doubles with every bit.  On a :code:`QarpEngine` without a device a round runs
-  its controlled power as one kernel instead of building the ladder, when that is cheaper (see *Structured execution* on
-  the configuration page).
+  :code:`structured` on, a bound unitary on at most 12 qubits (see *Structured execution* on the configuration page).
+  Elsewhere the power is built gate by gate, and the cost doubles with every bit; a wider unitary within its rounding
+  of a permutation is snapped to it instead, so a phase within that rounding reads as 0.
 - **Dynamic circuit** (:code:`dynamic=True`).  One :code:`IQPEBlock`: the ancilla is measured into a cbit, reset and
   reused, and each correction is a phase gate conditioned on an earlier cbit.  Every shot is a complete run, and the
   shot distribution over labels is that of textbook QPE (the semiclassical inverse QFT of Griffiths and Niu, Phys. Rev.
