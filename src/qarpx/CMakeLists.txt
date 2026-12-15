@@ -90,6 +90,7 @@ add_library(qarpx
     src/block/conditional_block.cpp
     src/device/architecture.cpp
     src/device/noise_model.cpp
+    src/device/pauli_channel_table.cpp
     src/device/device.cpp
     src/compilation/router.cpp
     src/compilation/sabre.cpp

@@ -42,15 +42,17 @@ class Sampler(PrimitiveAlgorithm):
             bit values.
         initial_state: Optional LSB-indexed amplitudes seeding the register
             instead of ``|0…0⟩`` (length ``2**n_qubits``, unit norm within
-            ``1e-10`` — ``ValueError`` at run otherwise).  QarpEngine only;
-            other engines raise ``CapabilityError`` at build.  Mutable
+            ``1e-10`` — ``ValueError`` at run otherwise).  Needs an engine
+            with ``supports_initial_state``; others raise ``CapabilityError``
+            at build.  Mutable
             between runs for step → snapshot → re-seed loops.
         measured_cbits: Classical bits to read instead of qubits: the result
             is the distribution of the end-of-shot classical register on
             these cbits, key position ``i`` holding ``measured_cbits[i]``.
             ``Reset`` never writes a cbit, so a measured-then-reset qubit is
-            read here.  Finite shots only, on an engine that records the
-            register (QarpEngine); exclusive with ``measured_qubits``.
+            read here.  Finite shots only, on an engine with
+            ``supports_cbit_readout`` (``QarpEngine`` in tree); exclusive
+            with ``measured_qubits``.
     """
 
     supported_targets = frozenset({Target.SAMPLING})

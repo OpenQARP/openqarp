@@ -352,7 +352,7 @@ def test_loop_reads_a_non_dyadic_phase_through_large_powers(n_bits):
     assert iqpe.phase_bin == round(0.3 * 2**n_bits) % 2**n_bits
 
 
-@pytest.mark.parametrize("n_shots", [0, -3])
+@pytest.mark.parametrize("n_shots", [0, -3, np.int64(0)])
 def test_no_shots_rejected_at_build(n_shots):
     iqpe = IQPE(
         ComputationalBasisStateBlock([1]), _phase_u(0.25), M, primitive=Sampler(n_shots=n_shots)
@@ -362,9 +362,9 @@ def test_no_shots_rejected_at_build(n_shots):
 
 
 def test_a_round_without_shots_raises():
-    iqpe = IQPE(
-        ComputationalBasisStateBlock([1]), _phase_u(0.25), M, engine=QarpEngine(n_shots=0)
-    ).build()
+    """A shot count cleared after ``build()`` leaves a round no bit to read."""
+    iqpe = IQPE(ComputationalBasisStateBlock([1]), _phase_u(0.25), M).build()
+    iqpe.primitive.n_shots = 0
     with pytest.raises(ValueError, match="round 0 drew no shots"):
         iqpe.run()
 

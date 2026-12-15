@@ -53,7 +53,29 @@ a `0.x` minor with whatever else breaks then.
   `delta` stops being HKP's bound, so a public field changes meaning.
   §18 oracles for each.
 
+- **Per-shot seed overlap on the trajectory path.**  A trajectory run seeds
+  shot *s* with `base + s` (`qarp_simulator.cpp:1158`), and `batch_run` seeds
+  set *i* with `seed + i` (`:1261`, mirrored by `QarpEngine._sweep`).  So set
+  *i* + 1 replays set *i*'s per-shot streams shifted by one shot, and noisy
+  `batch_run` sets carry correlated noise.  The circuit stride has the same
+  flaw at scale: `_circuit_seed` steps by 100,003, so circuits of one call
+  share per-shot streams once `n_shots` exceeds 100,003.  Derive per-shot and
+  per-set streams with a hash or `SeedSequence`-style spawn instead of
+  addition.  Every seeded noisy or mid-circuit result changes.  Per-set
+  seeds follow three conventions today: `QarpEngine` uses `seed + i`, the
+  extension template and its notebook spawn from `SeedSequence`, and
+  `tests/minimal_engine.py` runs ordinals on across sets.  An active
+  `PauliChannelTable` always takes the trajectory path, so this now reaches
+  any table user.  Name one convention in §20, and let `check_engine` check
+  it: today it asks only that two sets differ.
+
 ## Additive, no window needed
+
+- **`py.typed` for `qarp`.**  The wheel ships no `src/qarp/py.typed`, so an
+  extension's own mypy treats `qarp` as untyped and checks nothing against
+  it; `qarpx` already ships its stub as `qarpx-stubs`.  Add the marker, check
+  that it lands in the wheel, and extend the CI probe that types `qarpx`
+  outside the checkout to a `qarp` name.
 
 - **Gate-path diagonal kernels beyond two qubits.**  `planning_gate_perf_plan.md`
   Phase 4 gives `CP`, `CS`, `CSdg`, `CRz` and diagonal fused blocks their own
@@ -152,3 +174,23 @@ a `0.x` minor with whatever else breaks then.
   permutation each time: about 0.013 s per 2^22-entry table per set.  Hold
   the tables behind a shared pointer, so substitution copies only the gate
   kernels.
+- **Rebuilding a simulator result with no cbits.**  A trajectory run with
+  `n_cbits == 0` returns one empty `cbit_history` row per shot, and the
+  `SamplingResult` constructor rejects any row when `n_cbits == 0`, so
+  forwarding `cbit_history` verbatim fails.  The guide's merge example
+  special-cases it; the constructor docstring and §14 do not say so.  Accept
+  empty rows, or document the case.
+- **Readout error in `PauliChannelTable`.**  A row after a `Measure` is
+  rejected, because the flip would reach the counts bit but not the
+  recorded cbit, and a row on a later command flips the state only.  No row
+  flips the recorded bit, so a readout error is not expressible.
+- **`check_engine` on a noisy engine checks no value.**  The analytic values
+  run only with `noiseless=True`; the noisy leg checks the modes and one
+  sign.  A wrong noise rate passes.  Add a noisy oracle, for example a
+  one-qubit Pauli channel whose counts follow analytically.
+- **A noiseless sampling-only engine cannot run `requires_noiseless`
+  primitives.**  The noiseless guard reads `provides_amplitudes`, the only sign
+  an engine without a `noise_model` gives that it is noiseless, so an engine
+  that samples exactly but has no amplitudes is refused `PauliShadow`.  A
+  declared `noiseless` capability, defaulting to `provides_amplitudes`, would
+  lift this without breaking an existing engine.

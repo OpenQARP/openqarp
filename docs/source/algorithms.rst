@@ -127,8 +127,8 @@ key tuple, not physical qubits.
 Every measurement writes its outcome to a cbit of the classical register; a qubit that is measured, reset and reused
 no longer holds that outcome.  :code:`measured_cbits` reads the register instead of the qubits: the result is the
 distribution of the end-of-shot register on those cbits, key position :math:`i` holding :code:`measured_cbits[i]`.  It
-cannot be combined with :code:`measured_qubits`, needs finite shots, and needs an engine that records the register
-(:code:`QarpEngine`); other engines raise :code:`CapabilityError` at build.
+cannot be combined with :code:`measured_qubits`, needs finite shots, and needs an engine with
+:code:`supports_cbit_readout` (:code:`QarpEngine` in tree); other engines raise :code:`CapabilityError` at build.
 
 .. code-block:: python
 
@@ -1223,8 +1223,8 @@ QPE needs :math:`n + m`.
 - **Dynamic circuit** (:code:`dynamic=True`).  One :code:`IQPEBlock`: the ancilla is measured into a cbit, reset and
   reused, and each correction is a phase gate conditioned on an earlier cbit.  Every shot is a complete run, and the
   shot distribution over labels is that of textbook QPE (the semiclassical inverse QFT of Griffiths and Niu, Phys. Rev.
-  Lett. 76, 3228 (1996)); the estimate is the most frequent label.  It needs finite shots and an engine that records
-  the classical register (:code:`QarpEngine`).  Every shot replays the circuit after its first measurement, about
+  Lett. 76, 3228 (1996)); the estimate is the most frequent label.  It needs finite shots and an engine with
+  :code:`supports_cbit_readout` (:code:`QarpEngine` in tree).  Every shot replays the circuit after its first measurement, about
   :math:`n_\mathrm{shots}\,(2^{m-1} - 1)` controlled-:math:`U` applications beyond the first round.  The circuit holds
   :math:`2^m - 1` controlled applications, so it is limited to 20 bits.  :code:`run()` raises if another algorithm has
   been built on the engine since :code:`build()`.

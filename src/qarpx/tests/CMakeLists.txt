@@ -5,6 +5,7 @@ add_executable(qarpx_tests
     test_core.cpp
     test_architecture.cpp
     test_noise_model.cpp
+    test_pauli_channel_table.cpp
     test_router.cpp
     test_sabre.cpp
     test_device.cpp

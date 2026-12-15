@@ -3,6 +3,8 @@
 from copy import deepcopy
 from typing import Optional, Self, Sequence, cast
 
+import numpy as np
+
 from ..._sampling_distribution import SamplingDistribution
 from ...blocks import AnyBlock
 from ...blocks._primitives.iqpe_block import (
@@ -60,7 +62,7 @@ class IQPE(CompositeAlgorithm):
     distribution over labels is that of textbook QPE, so a probe that is not
     an eigenstate reads each eigenphase with its overlap weight.  The
     estimate is the most frequent label (the smaller on a tie).  Needs finite
-    shots and an engine that records the classical register (``QarpEngine``);
+    shots and an engine with ``supports_cbit_readout`` (``QarpEngine`` in tree);
     the circuit is compiled in ``build()``, where a capability error surfaces,
     and ``run()`` raises if another algorithm has rebuilt the engine since.
     At most 20 bits: the circuit holds ``2**n_bits - 1`` controlled
@@ -132,7 +134,7 @@ class IQPE(CompositeAlgorithm):
                     "and run() takes no parameters"
                 )
         sampler = cast(Sampler, self.primitive)
-        if isinstance(sampler.n_shots, int) and sampler.n_shots < 1:
+        if isinstance(sampler.n_shots, (int, np.integer)) and sampler.n_shots < 1:
             raise ValueError(f"IQPE needs at least one shot, got n_shots={sampler.n_shots}")
         self._built = False
         if self._dynamic:
