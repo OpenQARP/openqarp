@@ -127,7 +127,7 @@ jobs:
       - run: python -m pip install "$(ls dist/*.whl)[full-dev]"
       - run: |
           mypy --version
-          mypy src/qarp tests/ --disable-error-code=import-untyped
+          mypy src/qarp tests/ templates/extension/src templates/extension/tests --disable-error-code=import-untyped
       # Outside the checkout no mypy.ini applies: the wheel's own qarpx-stubs
       # must resolve.
       - name: The wheel's qarpx stub resolves

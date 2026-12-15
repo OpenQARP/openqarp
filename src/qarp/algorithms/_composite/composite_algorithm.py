@@ -135,7 +135,8 @@ class CompositeAlgorithm(ABC):
             raise CapabilityError(
                 f"{type(self).__name__} statevector fast path needs a simulator "
                 f"with a host statevector API, but {type(self.engine).__name__} "
-                "exposes none.  Use QarpEngine, or a sampling primitive."
+                "exposes none (_host_statevector_simulator is None).  Use an engine "
+                "with a host statevector simulator, or a sampling primitive."
             )
         return sim
 
