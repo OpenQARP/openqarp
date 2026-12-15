@@ -6,7 +6,7 @@
 **Tier:** Structural
 **Branch:** feature/toolkits-layer
 **Green-lit:**
-**Scope:** measured at `develop` `3dbf601`.
+**Scope:** measured at `develop` `df921d3`.
 - `src/qarp/toolkits/__init__.py` (new)
 - `src/qarp/__init__.py` (`toolkits` in the docstring and in `__all__`)
 - `docs/contracts/qarp_conventions.md` (§15 one new clause, *at a glance* one row)
@@ -152,8 +152,8 @@ own Scope and Design.
 - it imports none of them.
 
 A toolkit is a package, flat by default, with underscored submodules. Its public
-`__all__` is public API like any other: once `extension_contract_plan.md` lands, it falls
-under the stable surface that plan defines in its §20. Each toolkit gets:
+`__all__` is public API like any other and part of the stable extension surface (§20).
+Each toolkit gets:
 
 - `tests/test_toolkits/test_<name>/` for its tests;
 - `examples/toolkits/<name>/` for its examples, which the nightly
@@ -207,25 +207,18 @@ imports them, and they import only core's public paths | §15". Which existing
 packages count as core, and why, is stated in `docs/source/toolkits.rst`, not in the
 clause, so the clause does not name packages that can move.
 
-**Adjacent work.** `extension_contract_plan.md` (`feature/extension-contract`,
-Planned) edits the same files in the same places:
+**The extension contract (§20).** §20 already names this layer: nothing in the
+repository imports an extension, "no `qarp` package, `qarp.toolkits` included", and
+an extension's model lives "never in `qarp` or a toolkit". The two rules fit:
 
-- the root docstring list and `__all__` (`testing` sorts next to `toolkits`);
-- the *at a glance* table;
-- `docs/index.rst`;
-- `CHANGELOG.md` *Unreleased*;
-- the index of `docs/contributions/README.md`.
-
-Textual conflicts are certain, and whichever PR lands second resolves them. There is
-no semantic conflict:
-
-- **What "core never imports it" refers to.** In that plan's §20 the sentence means
-  the whole in-tree package, toolkits included. Here core is `qarp` minus
-  `qarp.toolkits`, and the clause scopes that definition to itself ("in this
-  clause"), so §20 and §15's existing "core code paths" keep their own meaning.
+- **What "core" refers to.** §20 speaks of the whole in-tree package, toolkits
+  included. Here core is `qarp` minus `qarp.toolkits`, and the clause scopes that
+  definition to itself ("in this clause"), so §20 and §15's existing "core code
+  paths" keep their own meaning.
 - **Where the code lives.** A toolkit is in-tree and tested with the rest of `qarp`.
-  An extension is out-of-tree. A domain package outside the repository is an
-  extension.
+  A domain package outside the repository is an extension, which §20 allows to add
+  domain code. A toolkit that leaves the tree changes its import path, a breaking
+  change listed under *Changed* (§20).
 
 ## API sketch
 
@@ -244,7 +237,7 @@ __all__: list[str] = []
 
 ```python
 # src/qarp/__init__.py: docstring namespace list and __all__ gain "toolkits",
-# sorted after "resources"; nothing imported.
+# sorted after "testing"; nothing imported.
 ```
 
 Usage, once a toolkit lands:
