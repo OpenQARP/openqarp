@@ -17,6 +17,7 @@
 // Device
 #include "device/architecture.h"
 #include "device/noise_model.h"
+#include "device/pauli_channel_table.h"
 #include "device/device.h"
 
 // Compilation
