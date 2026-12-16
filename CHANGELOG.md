@@ -16,6 +16,11 @@ All notable changes to OpenQARP are recorded here. The format follows
   is the new *Extensions* page, and `templates/extension/` is a minimal
   package to copy, tested in CI.  See
   `examples/engines/mwe_extension_engine.ipynb`.
+- `qarp.toolkits`, the namespace for domain toolkits: code that states a
+  problem in one application domain's terms, turns it into objects the rest of
+  `qarp` takes and reads results back.  Nothing else in `qarp` imports it, and
+  a toolkit uses the public paths of `qarp` only (conventions §15).  It holds
+  no toolkit yet.
 - `qx.PauliChannelTable`: Pauli channels attached to command indices, passed
   to `QarpSimulator.run` and `batch_run` as `pauli_channels=`.  One-qubit rows
   carry `(p_x, p_y, p_z)`, two-qubit rows the 15 `PauliChannel2q`
