@@ -55,6 +55,17 @@ a `0.x` minor with whatever else breaks then.
 
 ## Additive, no window needed
 
+- **Block interface for remote engines.**  Next up; it gets its own plan.
+  `OqtopusEngine` flattens every block to OpenQASM 3 with its values bound,
+  one program per parameter set, so the service never sees symbols or
+  structure and a parameter-shift gradient resubmits the same circuit for
+  every shift.  Sending the block itself needs a stable, versioned format
+  for blocks, symbols included: `SimpleBlock`, `QFTBlock` and `qx.Param`
+  cannot be pickled, and OpenQASM 3 keeps symbols but not structure.  The
+  receiving side needs OpenQARP installed, and its shape is still to be
+  settled with the OQTOPUS developers: a job type of its own, or a generated
+  script in their server-side execution container (`oqtopus_plan.md`, Out of
+  scope).
 - **A `CHANGELOG.md` line in the PR checklist.**  Nothing asks a PR for its
   `[Unreleased]` entry: `CONTRIBUTING.md` and the PR template do not mention
   the changelog, so a feature can merge without one and the release PR

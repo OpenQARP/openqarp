@@ -250,15 +250,20 @@ No edit to §12 (the emitter is used as-is) or §13.
   own operator directly, with no openfermion or quri-parts step.
 - `multi_manual` packing and server-side transpilation as an option
   (`transpiler_info` stays fixed, see above).
-- Running qarp *inside* OQTOPUS's server-side execution (SSE) container, and
-  SSE jobs submitted from the engine.  The former is a deployment of this
-  engine, not a second integration: the operator pins `openqarp` in the SSE
-  runtime's `pyproject.toml` and the script inside the container constructs
-  `OqtopusEngine` with the in-cluster `OqtopusConfig`.  Two constraints it
-  places on qarp releases: OQTOPUS has no wheel upload, so PyPI is the only
-  route into the container, and a manylinux wheel for the container's Python
-  avoids a from-sdist C++ build at every image rebuild; a GPU build needs C++
-  build steps in the operator's Dockerfile, which is their work.
+- Server-side execution (SSE), deferred in favour of the Block interface
+  (`to_do.md`): running qarp *inside* the SSE container, and SSE jobs
+  submitted from the engine.  `RemoteOqtopusTransport` does not work in the
+  container: the client has no service URL there, so `get_device`,
+  `submit_job` and `status` fail and only the blocking `run_*` calls reach
+  the SSE engine.  It needs a transport of its own over
+  `client.run_sampling`, one job at a time, which the engine can select when
+  `OQTOPUS_ENV` is `sse_container`.  The container blocks outbound traffic
+  other than to the SSE engine, so the `device_info` has to be handed to the
+  script.  Two constraints on qarp releases: OQTOPUS has no wheel upload, so
+  PyPI is the only route into the container, and a manylinux wheel for the
+  container's Python avoids a from-sdist C++ build at every image rebuild; a
+  GPU build needs C++ build steps in the operator's Dockerfile, which is
+  their work.
 - Any change to `Device` (stays passive data, §14).
 
 ## API sketch
@@ -644,3 +649,6 @@ Declared during implementation and folded into the sections above:
   errors instead of cancelling the call's jobs.  The SDK alone retries a 5xx
   three times within a second and neither a 429 nor a refused connection.
   The recorded bit-order response is open item 9.
+- **SSE needs its own transport** (Out of scope).  The plan took the SSE
+  container for a deployment of the unchanged engine; the client does not
+  allow that, and SSE is deferred.
