@@ -27,8 +27,9 @@ from .._block import (
 )
 from .readout_block import ReadoutBlock
 
-# The dynamic circuit holds 2**n_bits - 1 controlled applications: building
-# it for IQPE peaks over 3 GB at 20 bits, doubling with every bit.
+# The dynamic circuit holds 2**n_bits - 1 controlled applications, so its
+# memory grows with the unitary's gate count and doubles with every bit: over
+# 3 GB at 20 bits for a single gate, about as much at 16 bits for 18 gates.
 MAX_DYNAMIC_BITS = 20
 # A float64 eigenphase carries 52 bits; past that the bits read are rounding.
 MAX_LOOP_BITS = 52
@@ -82,8 +83,9 @@ def validate_n_bits(n_bits: int, dynamic: bool) -> int:
     if dynamic and n_bits > MAX_DYNAMIC_BITS:
         raise ValueError(
             f"n_bits={n_bits} exceeds {MAX_DYNAMIC_BITS} for the dynamic circuit: it holds "
-            f"2**n_bits - 1 controlled applications, over 3 GB at {MAX_DYNAMIC_BITS} bits "
-            "and doubling with each bit; use the classical loop"
+            "2**n_bits - 1 controlled applications, so its memory grows with the unitary's "
+            f"gate count and doubles with each bit (over 3 GB at {MAX_DYNAMIC_BITS} bits for a "
+            "single-gate unitary); use the classical loop"
         )
     if n_bits > MAX_LOOP_BITS:
         raise ValueError(

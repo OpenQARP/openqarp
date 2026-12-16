@@ -46,14 +46,16 @@ class IQPE(CompositeAlgorithm):
     an eigenstate of ``U``, or overlap one dominantly, or the estimate can lie
     far from every eigenphase.  A wrong vote in an early round corrupts every
     later bit, so the error is not bounded by that bit's weight; an odd
-    ``n_shots`` avoids ties.  The rounds are compiled in ``run()``, which
-    rebuilds the engine every round and so replaces anything built on it
-    before.  At most 52 bits, the precision of a float64 phase; at the last
-    few bits a phase within a few percent of a grid cell from a midpoint can
-    read as the farther neighbour.  Many bits need a ``U`` on at most 12
-    qubits: a wider one repeats its power copy by copy, unless ``U`` lies
-    within its rounding of a permutation and is snapped to it, so a phase
-    within that rounding reads as 0.
+    ``n_shots`` avoids ties.  A seeded engine draws the same random stream in
+    every round, so shot noise is correlated between rounds and a run with few
+    shots fails more often than with an unseeded engine.  The rounds are
+    compiled in ``run()``, which rebuilds the engine every round and so
+    replaces anything built on it before.  At most 52 bits, the precision of a
+    float64 phase; at the last few bits a phase within a few percent of a grid
+    cell from a midpoint can read as the farther neighbour.  Many bits need a
+    ``U`` on at most 12 qubits: a wider one repeats its power copy by copy,
+    unless ``U`` lies within its rounding of a permutation and is snapped to
+    it, so a phase within that rounding reads as 0.
     Results: ``round_distributions``, ``round_probabilities``.
 
     **Dynamic circuit** (``dynamic=True``).  One :class:`IQPEBlock`: the
@@ -66,7 +68,8 @@ class IQPE(CompositeAlgorithm):
     the circuit is compiled in ``build()``, where a capability error surfaces,
     and ``run()`` raises if another algorithm has rebuilt the engine since.
     At most 20 bits: the circuit holds ``2**n_bits - 1`` controlled
-    applications.
+    applications, so its memory grows with the gate count of ``U`` and doubles
+    with every bit.  A ``U`` of 18 gates takes about 3 GB at 16 bits.
     Results: ``distribution``, ``result_probability``.
 
     References: Kitaev, arXiv:quant-ph/9511026; Dobšíček, Johansson,
