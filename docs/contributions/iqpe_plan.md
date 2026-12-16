@@ -530,6 +530,9 @@ Settled in review (numerics and architecture peer reviews of this plan):
   probe on which the classical loop lands 0.09 from the nearer eigenphase
   while the dynamic circuit reads both, illustrating the documented
   difference between the modes.
+- Phase 4: the notebook sweeps the loop over H₂ from 4 to 20 bits, down to the
+  Trotter error, instead of one small `m`; plots that sweep and the mixed
+  probe; and closes with a table comparing the two modes and `QPE`.
 - Phase 4: `docs/source/configuration.rst` (outside the green-lit Scope, now
   added to it) and §13 of
   `qarp_conventions.md` name `IQPE`'s round block next to `QPE` and `DOSQPE`
