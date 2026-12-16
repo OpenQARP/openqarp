@@ -99,10 +99,12 @@ namespaces goes there. A new application, in chemistry or elsewhere, is a toolki
   first adds the export to a core package.
 
 **Moving code into core.** Code that core comes to need, or that two toolkits share,
-moves to the core package whose subject it fits. The move breaks the toolkit's path.
-On `0.x` that takes a minor release with a *Changed* entry. From 1.0 it takes a minor
-release in which the old name still works and warns, then a major one (`RELEASING.md`,
-*Versioning*). Code known to be shared therefore goes to core before its first release.
+moves to the core package whose subject it fits. The move breaks the toolkit's path. A
+helper that is not specific to the domain stays in the toolkit until a second toolkit
+needs it. On `0.x` the move takes a minor release with a *Changed* entry. From 1.0 it
+takes a minor release in which the old name still works and warns, then a major one
+(`RELEASING.md`, *Versioning*). Code known to be shared therefore goes to core before
+its first release.
 
 **The inversion.** Core never learns a toolkit type, so a toolkit calls core and not
 the other way round:
@@ -168,12 +170,12 @@ the other way round:
   Protocol by its structure, without inheriting from it.
 - **Core types only.** A block or algorithm class in core takes core types: arrays,
   operators, blocks, callables, or a `typing.Protocol` declared in core. Such a Protocol
-  meets two conditions: every type in its signatures is a core, NumPy or builtin type,
-  and the core class that takes it uses every member. A core `FunctionEncoding` Protocol
-  shaped on #54's encodings fails the first, because its methods return the toolkit's
-  `FunctionOperator`. No test sees a core class that duck-types a toolkit object, or a
-  toolkit class that reimplements an algorithm without inheriting, so this rule and those
-  cases are enforced in review.
+  meets two conditions: every type in its signatures is a core, NumPy, SymPy or
+  standard-library type, and the core class that takes it uses every member. A core
+  `FunctionEncoding` Protocol shaped on #54's encodings fails the first, because its
+  methods return the toolkit's `FunctionOperator`. No test sees a core class that
+  duck-types a toolkit object, or a toolkit class that reimplements an algorithm without
+  inheriting, so this rule and those cases are enforced in review.
 - **Everything else** for the domain lives in the toolkit: discretisation, assembly,
   problem builders, result recovery, diagnostics, losses, dataset generators.
 
@@ -228,8 +230,9 @@ gets:
 - its own `CODEOWNERS` lines. Until then the fallback `* @mekise` covers it.
 
 An optional dependency of a toolkit is an extra in `pyproject.toml`, gated as §15 asks.
-It also joins `full-dev`: CI's `pytest` job installs only that, so the toolkit's tests
-would otherwise be skipped there. A change to `full-dev` moves the coverage number (§15).
+It also joins `full-dev`, which is all that CI's `pytest` job installs, and `full`, which
+the nightly notebook job installs (`nightly.yml:76`). Otherwise the toolkit's tests are
+skipped and its example fails. A change to `full-dev` moves the coverage number (§15).
 
 The shared test modules `tests/conftest.py` and `tests/strategies.py` do not import a
 toolkit at module scope. That would load it in every test session. A subprocess test
@@ -273,9 +276,10 @@ declared per package*:
 >   `tests/test_conventions_toolkits.py` enforces this paragraph.
 >
 >   A block that needs its own class goes to `qarp.blocks`. A core class never takes a
->   toolkit's type: it takes core types, or a Protocol declared in core whose signatures
->   use only core, NumPy and builtin types and whose every member it uses. The reviewer
->   enforces this paragraph.
+>   toolkit's type: it takes core types (arrays, operators, blocks, callables), or a
+>   Protocol declared in core whose signatures use only core, NumPy, SymPy and
+>   standard-library types and whose every member it uses. The reviewer enforces this
+>   paragraph.
 
 *Narrative docs are gated* names `docs/source/**/*.rst` in place of `docs/source/*.rst`,
 as do the docstrings of `check_docs_code.py` and `test_docs_code_blocks.py`.
@@ -326,9 +330,9 @@ from qarp.toolkits import differential_equations as de
 
 ## Test plan
 
-**How the checks work.** The import and class checks are pure functions of a source root
-and a package name, and they only parse; none imports the code it checks. They give the
-same answer with or without an optional extra.
+**How the checks work.** The import and class checks are pure functions of a source
+root, and they only parse; none imports the code it checks. They give the same answer
+with or without an optional extra.
 
 - They parse with `ast`, walking every node, not only module-level statements.
 - They resolve relative names with `importlib.util.resolve_name`. The anchor is the
@@ -340,8 +344,12 @@ same answer with or without an optional extra.
   that mentions a path is not a match.
 - In core and in a toolkit, reading an attribute named `toolkits` is a violation, and so
   is `from qarp import *`.
-- The public-path check covers import statements. It reads each target's exports from the
-  target's own source, also by parsing:
+- The layer check reads `qarp/toolkits/__init__.py`, which may import nothing, and
+  reports a module directly under `qarp/toolkits/`: a toolkit is a package, and shared
+  code goes to core.
+- The public-path check covers import statements, names of core used as attributes
+  (`models.FermionOperator`, `blocks._block`), and strings that name a private module of
+  core. It reads each target's exports from the target's own source, also by parsing:
   - the literal `__all__`;
   - the names added by `__all__ += [...]` inside `find_spec` guards;
   - the keys passed to `lazy_exports`, under its own name or an alias;
@@ -350,15 +358,21 @@ same answer with or without an optional extra.
 
   An `__all__` written in any other form is an error, not an empty list.
 - The class check takes every `class` statement, nested ones and those inside functions
-  included, and resolves each base through the module's imports. A base that resolves to
-  core or `qarpx`, other than `qarp.errors`, is a violation.
+  included. It resolves each base through the module's imports, assignments of an
+  imported name, and the toolkit's own re-imports. A base that resolves to core or
+  `qarpx`, other than `qarp.errors`, is a violation.
 
 **What the checks cannot see.** A module name computed at run time (an f-string,
-`getattr`, a `pkgutil` walk), an entry point, and a class built by calling `type(...)`.
-The clause covers these too, and the reviewer looks for them.
+`getattr`, a `pkgutil` walk, `exec`), `__import__` with a `fromlist`, an entry point, a
+base that is an expression or comes from a star import, an alias of an alias that is
+first set in a nested block, and a class built by a call (`type(...)`,
+`types.new_class`). The clause covers these too, and the reviewer looks for them. The
+checks do not tell the scopes of a module apart, so a parameter that has the name of an
+imported core object can be reported. Renaming it clears the report.
 
 **Why the checks can fail while the layer is empty.** Each check runs unchanged on a
-planted tree in `tmp_path` whose violations are listed by hand. The planted tree covers:
+planted tree in `tmp_path` whose violations are listed by hand. The planted tree covers,
+among others:
 
 - `import a.b.c`;
 - `from a import x, y` and `from qarp import *`;
@@ -369,6 +383,8 @@ planted tree in `tmp_path` whose violations are listed by hand. The planted tree
 - string imports: a literal argument, an aliased `import_module`, `name=`, a relative
   name with `package=`, a constant defined elsewhere, and an aliased `lazy_exports`;
 - attribute access, `import qarp as q` then `q.toolkits`;
+- in the layer, an import in its `__init__.py`, a module that is not a package and a
+  directory without an `__init__.py`;
 - in a toolkit, `from qarp import toolkits`, `from .. import other`,
   `from ..other import x`, `import qarpx` and `from qarpx import x`;
 - for the public-path check, a planted core with:
@@ -376,11 +392,13 @@ planted tree in `tmp_path` whose violations are listed by hand. The planted tree
     `find_spec` guard and one through an aliased `lazy_exports`, all three passing;
   - a module without `__all__` that defines one name, which passes, and re-imports
     another, which fails;
+  - a private module reached by an attribute and by a string, and an undeclared name
+    reached by an attribute, which fail;
   - a package whose `__all__` the parser cannot read, which is an error;
-- for the class check, a base imported by name, under an alias and as a module attribute,
-  in a module-level class, a nested class and a class inside a function. A plain class, a
-  class on the toolkit's own base, a `typing.Protocol` and a subclass of a `qarp.errors`
-  exception pass.
+- for the class check, a base imported by name, under an alias, as a module attribute,
+  through an assignment and through a re-import, in a module-level class, a nested class
+  and a class inside a function. A plain class, a class on the toolkit's own base, a
+  `typing.Protocol` and a subclass of a `qarp.errors` exception pass.
 
 One row below cannot fail while the layer is empty: "`import qarp.toolkits` loads no
 toolkit" starts to test something with the first toolkit.
@@ -389,9 +407,10 @@ toolkit" starts to test something with the first toolkit.
 |---|---|---|
 | No module in core refers to `qarp.toolkits` or anything below it, by statement, string or attribute | `ast` walk, `resolve_name` | `tests/test_conventions_toolkits.py` |
 | A toolkit refers to no other toolkit and not to `qarp.toolkits` itself | same | `tests/test_conventions_toolkits.py` |
-| A toolkit's imports into core use public module paths and names in the target's `__all__` (or defined in a module without `__all__`), except `qarp._lazy` | same, plus the targets' parsed exports | `tests/test_conventions_toolkits.py` |
+| A toolkit's imports into core use public module paths and names in the target's `__all__` (or defined in a module without `__all__`), except `qarp._lazy`, and it names no private part of core | same, plus the targets' parsed exports | `tests/test_conventions_toolkits.py` |
+| The layer's `__init__.py` imports nothing, and the layer holds packages only | same | `tests/test_conventions_toolkits.py` |
 | A toolkit does not import `qarpx` | same | `tests/test_conventions_toolkits.py` |
-| No class in a toolkit inherits from a class of core or `qarpx`, except from `qarp.errors` | `ast` walk, bases resolved through the module's imports | `tests/test_conventions_toolkits.py` |
+| No class in a toolkit inherits from a class of core or `qarpx`, except from `qarp.errors` | `ast` walk, bases resolved through imports, assignments and re-imports | `tests/test_conventions_toolkits.py` |
 | Each check reports exactly the hand-listed violations of the planted tree and nothing for a clean tree | the hand-written expected list | `tests/test_conventions_toolkits.py` |
 | The parsed exports of every public core module that has an `__all__` equal its runtime `__all__`, plus the lazy names whose extra is missing | the imported modules | `tests/test_conventions_toolkits.py` |
 | Importing `qarp` and every public core package in a fresh interpreter does not load `qarp.toolkits` | `sys.modules` in a subprocess, `_loaded_after` | `tests/test_import_time.py` |
