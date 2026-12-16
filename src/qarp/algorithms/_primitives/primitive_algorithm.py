@@ -11,6 +11,8 @@ for them).
 from abc import ABC, abstractmethod
 from typing import Any, Optional, Union
 
+import numpy as np
+
 from ..._sampling_distribution import PrimitiveResult
 from ..._types import Consumes, Shots
 from .target import Target
@@ -113,6 +115,23 @@ class PrimitiveAlgorithm(ABC):
         self.sub_blocks: list = []
         self.compiled: list = []
         self.built_empty = False
+
+    def initial_state_at(self, n_qubits: int) -> Optional[np.ndarray]:
+        """``initial_state`` as complex128 amplitudes over ``n_qubits``, or None.
+
+        A register wider than the seed (a device, or an operator wider than the
+        ket) starts its extra, higher qubits in |0⟩.  Any other length mismatch
+        reaches the simulator unchanged, which rejects it.
+        """
+        if self.initial_state is None:
+            return None
+        psi = np.ascontiguousarray(self.initial_state, dtype=np.complex128)
+        dim = 1 << n_qubits
+        if psi.ndim != 1 or psi.size >= dim or psi.size & (psi.size - 1):
+            return psi
+        padded = np.zeros(dim, dtype=np.complex128)
+        padded[: psi.size] = psi
+        return padded
 
     @property
     def bra(self) -> Any:

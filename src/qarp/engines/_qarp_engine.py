@@ -3,8 +3,6 @@ from __future__ import annotations
 from collections import OrderedDict
 from typing import List, NamedTuple, Optional, Union
 
-import numpy as np
-
 import qarpx as qx
 
 from .. import _blas_threads, _program
@@ -162,6 +160,7 @@ class QarpEngine(Engine):
                   on).  Engines with a ``device`` always run the gate path.
     """
 
+    supported_consumes = frozenset({Consumes.COUNTS, Consumes.AMPLITUDES})
     supports_initial_state = True
     gradient_methods = frozenset({"default", "adjoint", "parameter-shift", "finite-diff", "spsa"})
 
@@ -179,6 +178,7 @@ class QarpEngine(Engine):
         structured: Optional[bool] = None,
         optimization_level: Optional[int] = None,
     ):
+        super().__init__(seed=seed, n_shots=n_shots)
         # BLAS starts sharing the machine with the simulator from here; a
         # no-op once numpy and scipy are both examined.
         _blas_threads.install()
@@ -226,13 +226,10 @@ class QarpEngine(Engine):
                 "QarpEngine(n_shots=qarp.EXACT) with an enabled noise model is "
                 "self-contradictory: exact amplitudes are undefined under noise."
             )
-        self._n_shots = n_shots
-        self._seed = seed
         self._structured = _program.resolve(structured)
         # Programs of the built path by stream digest and tree signature (the
         # plan reads both), so a rebuild of the same circuit never plans twice.
         self._plan_cache: OrderedDict[tuple, Optional[qx.Program]] = OrderedDict()
-        self._primitives: list[Runnable] = []
 
     # ── Internal helpers ────────────────────────────────────────────────────
 
@@ -401,11 +398,9 @@ class QarpEngine(Engine):
         """One result per circuit, with ``params`` bound where it has symbols."""
         # Ket-seeding: only Sampler carries initial_state among COUNTS
         # primitives (single circuit), so every circuit gets the seed.
-        psi = prim.initial_state
-        if psi is not None:
-            psi = np.ascontiguousarray(psi, dtype=np.complex128)
         results = []
         for c, program, seed in zip(compiled, programs, seeds, strict=True):
+            psi = prim.initial_state_at(c.n_qubits)
             bind = bool(params) and c.parametric
             if program is not None:
                 if bind:

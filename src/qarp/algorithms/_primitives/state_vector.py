@@ -230,8 +230,8 @@ class StateVector(PrimitiveAlgorithm):
                 register instead of ``|0…0⟩`` (length ``2**n_qubits`` at
                 simulate width, unit norm within ``1e-10`` — ``ValueError``
                 at run otherwise).  ``bra`` circuits stay ``|0…0⟩``-rooted.
-                QarpEngine only; other engines raise ``CapabilityError`` at
-                build.  Mutable between runs.
+                Needs an engine with ``supports_initial_state``; others raise
+                ``CapabilityError`` at build.  Mutable between runs.
         """
         # Target is inferred from {ket, bra, operator} in build() via the shared
         # base infer_target(); pass the inputs through untouched.
@@ -399,7 +399,7 @@ class StateVector(PrimitiveAlgorithm):
             )
             if self.initial_state is None or not ket_side:
                 return np.asarray(sim.statevector(compiled_circuits[idx], n_qubits))
-            psi = np.ascontiguousarray(self.initial_state, dtype=np.complex128)
+            psi = self.initial_state_at(n_qubits)
             return np.asarray(sim.statevector(compiled_circuits[idx], n_qubits, initial_state=psi))
 
         ket_sv = sv(0)

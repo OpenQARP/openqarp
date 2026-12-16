@@ -19,7 +19,9 @@ The third, :class:`~qarp.engines.OqtopusEngine`, submits sampling jobs to an
 `OQTOPUS <https://github.com/oqtopus-team>`_ device — a real QPU or the cloud's
 simulator — and is described at the end of this page.
 
-To implement a custom engine, subclass :class:`~qarp.engines.Engine`.
+To implement a custom engine, subclass :class:`~qarp.engines.Engine` and follow the
+extension contract: the :doc:`extensions` page lists the hooks, and
+:func:`qarp.testing.check_engine` checks an engine against them.
 
 QarpEngine
 ---------------
@@ -169,10 +171,10 @@ noisy ``QarpEngine`` for exact amplitudes raises:
     noisy_engine = QarpEngine(device=noisy_device)
     noisy_engine.build([ht_exact])
     # CapabilityError: TermwiseHadamardTest requires exact amplitudes
-    # (consumes=AMPLITUDES or n_shots=qarp.EXACT), which QarpEngine cannot
-    # provide: amplitudes are undefined under noise (each shot is one
-    # trajectory of a mixed state). Use a sampling primitive with finite
-    # shots, or disable the noise model (engine.noise_model.enabled = False).
+    # (consumes=AMPLITUDES or n_shots=qarp.EXACT).  Amplitudes are undefined
+    # under noise (each shot is one trajectory of a mixed state): disable the
+    # noise model (engine.noise_model.enabled = False).  Or use a sampling
+    # primitive with finite shots.
 
 ``CapabilityError`` also covers a primitive built with a target outside its
 ``supported_targets``, and a primitive that declares ``supports_exact=False``

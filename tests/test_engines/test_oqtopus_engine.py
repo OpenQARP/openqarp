@@ -17,6 +17,7 @@ from qarp.blocks import SimpleBlock
 from qarp.engines import LocalOqtopusTransport, OqtopusEngine, QarpEngine
 from qarp.errors import CapabilityError, RemoteJobError
 from qarp.operators import QubitOperator
+from qarp.testing import check_engine
 
 
 def _engine(n_qubits=3, *, n_shots=4000, seed=11, **kw):
@@ -374,7 +375,7 @@ def _mcm_ket():
 
 def test_capability_refusals():
     eng = _engine(1)
-    with pytest.raises(CapabilityError, match="amplitudes"):
+    with pytest.raises(CapabilityError, match="supported_consumes"):
         eng.build([StateVector(operator=QubitOperator("Z0", 1.0), ket=_ry_ket(0.3))])
     with pytest.raises(CapabilityError, match="amplitudes"):
         eng.build([Sampler(ket=_ry_ket(0.3), n_shots=qarp.EXACT)])
@@ -391,6 +392,27 @@ def test_capability_refusals():
 def test_exact_rejected_at_construction():
     with pytest.raises(CapabilityError, match="EXACT"):
         _engine(1, n_shots=qarp.EXACT)
+
+
+@pytest.mark.parametrize(
+    "n_shots, error", [(0, ValueError), (-5, ValueError), (10.0, TypeError), (True, TypeError)]
+)
+def test_invalid_shot_default_rejected_at_construction(n_shots, error):
+    with pytest.raises(error, match="n_shots"):
+        _engine(1, n_shots=n_shots)
+
+
+def test_engine_meets_the_extension_contract():
+    """§20 conformance, analytic values included.  ``OqtopusEngine`` takes no
+    seed, so the local transport carries it and ``_seed`` only echoes it."""
+
+    def make(seed):
+        eng = _engine(4, seed=seed)
+        eng._seed = seed
+        return eng
+
+    skipped = check_engine(make)
+    assert "values: parameter shift" not in skipped
 
 
 def test_batch_run_exact_override_rejected():

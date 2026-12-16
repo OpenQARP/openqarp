@@ -12,12 +12,13 @@ Phase 0 — compiled backend (ABI bump):
 - `src/qarpx/include/qarpx/transpiler/gateset.h`, `src/qarpx/src/transpiler/gateset.cpp` (`sx_rz_gateset()`)
 - `src/qarpx/include/qarpx/transpiler/decompositions.h`, `src/qarpx/src/transpiler/decompositions.cpp` (`sx_rz_decompositions()`, rule tag `"sx_rz"`)
 - `src/qarpx/src/block/controlled_block.cpp` (`decompose_h_phase_correct` moves to the shared table; the file keeps calling it)
-- `src/qarpx/python/bindings.cpp` (`sx_rz_gateset` binding, `SamplingResult` constructor, `QARPX_ABI_VERSION` 17 → 18)
-- `src/qarp/_abi.py` (`EXPECTED_QARPX_ABI` 17 → 18)
-- `src/qarpx/python/qarpx.pyi` (regenerated stub for the two bindings)
+- `src/qarpx/python/bindings.cpp` (`sx_rz_gateset` binding, `QARPX_ABI_VERSION` 18 → 19)
+- `src/qarp/_abi.py` (`EXPECTED_QARPX_ABI` 18 → 19)
+- `src/qarpx/python/qarpx.pyi` (regenerated stub)
 - `src/qarpx/tests/test_decomposition_table.cpp` (rule-set closure and phase-exactness)
 - `tests/test_transpiler/test_target_rules.py` (Python-side `sx_rz` oracle rows)
-- `tests/test_engines/test_sampling_result.py` (new — the constructor)
+- `tests/test_engines/test_extension_contract.py` (reindex row for a constructed `SamplingResult`)
+- `tests/test_algorithms/test_composite/test_montecarlo_gpu.py` (pins the ABI counter)
 
 Phase 1 — pure-Python plumbing, offline:
 - `src/qarp/engines/_oqtopus/__init__.py`, `_transport.py`, `_result.py` (new)
@@ -41,7 +42,10 @@ Phase 2 — the engine:
 Phase 3 — live tier:
 - `tests/test_engines/test_oqtopus_live.py` (new; gated, `slow`)
 
-Plan bookkeeping: `docs/contributions/oqtopus_plan.md`, `docs/contributions/README.md` (index row).
+Plan bookkeeping: `docs/contributions/oqtopus_plan.md`, `docs/contributions/README.md` (index row),
+`docs/contributions/to_do.md` (deferred items), `CHANGELOG.md`,
+`docs/source/qarp_philosophy.rst` (engine list), `CODEOWNERS` (the devices lines, which fall back
+to the default owner).
 
 ---
 
@@ -71,8 +75,9 @@ integration cannot land without them:
    already be in that basis.  `Transpiler(GateSet{X, SX, Rz, CX})` today reports
    `H, Rx, Ry, S, T, Y, Z` unreachable: the built-in table lowers *toward*
    `{H, S, T, Rx, Ry, Rz, CX, …}`, never toward `SX`.
-2. **`qx.SamplingResult` has no Python constructor.**  Counts arriving from a
-   service cannot be wrapped in the one result type §14 mandates.
+2. **Service counts are strings keyed by classical register.**  They have to
+   become the one result type §14 mandates, in logical qubit order, through
+   the `qx.SamplingResult` constructor (§20).
 
 ## Design
 
@@ -148,8 +153,8 @@ integration cannot land without them:
   exposed: a server that routes would discard qarp's routing, and the jobs
   of one sweep could land on different layouts.  Counts stay keyed by
   classical bit either way, so the wiring itself would survive.
-- **Result contract.**  Counts → `qx.SamplingResult(n_qubits, counts, n_shots)`
-  via the new constructor, keyed by logical qubit through the circuit's
+- **Result contract.**  Counts → `qx.SamplingResult(counts, n_shots, n_qubits)`,
+  keyed by logical qubit through the circuit's
   `_Wiring`; nothing is reindexed afterwards.  Bit order: OQTOPUS keys are
   Qiskit-style strings, `c[0]` rightmost, so under the identity wiring
   `int(key, 2)` has bit *i* = `c[i]` = qubit *i* — qarp's LSB integer key (§1)
@@ -329,7 +334,7 @@ class OqtopusEngine(Engine):
         job_name: str = "qarp",                       # prefix; jobs are f"{job_name}:{prim}:{k}"
         mitigation_info: Mapping[str, Any] | None = None,  # forwarded verbatim on every submit
     ): ...
-    # n_shots is int only: Shots.EXACT raises CapabilityError at construction
+    # Engine.__init__ validates n_shots (§20); Shots.EXACT raises CapabilityError here
     @property
     def device(self) -> qx.Device: ...                # built once from get_device()
     @property
@@ -347,9 +352,6 @@ class RemoteJobError(RuntimeError):
 
 # qarpx (bindings.cpp)
 qx.sx_rz_gateset() -> qx.GateSet
-qx.SamplingResult(n_qubits: int, counts: dict[int, int], n_shots: int, n_cbits: int = 0)
-    # ValueError if any key >= 2**n_qubits or sum(counts.values()) != n_shots;
-    # cbit_history stays empty (no per-shot register from a remote service)
 
 # pyproject.toml
 oqtopus = ["oqtopus-client>=1.3"]
@@ -458,8 +460,8 @@ block) appear only as *additional* rows.
 | `Transpiler(sx_rz_gateset()).transpile()` of a native-gateset sweep circuit yields only allowed gates and a unitary equal **up to global phase** to the input; `GPhase` absent from output | analytic (input built from the §2 matrices) | `test_target_rules.py::test_sx_rz_target_closure` |
 | `Device(gate_set=sx_rz_gateset(), architecture=line)` through `compile_for_device`: `P_final⁻¹·U_routed·P_initial` equals the unrouted unitary up to phase | the §14 routing oracle | `test_target_rules.py::test_sx_rz_routed_device` |
 | `decompositions_for` with an unknown tag still throws and the message lists `"sx_rz"` | contract | `test_decomposition_table.cpp` |
-| `qx.SamplingResult(2, {0: 5, 3: 5}, 10)` exposes the fields; `sum ≠ n_shots`, `key ≥ 2ⁿ`, a negative count and `n_qubits` outside `[0, 63]` raise `ValueError`; `cbit_history` empty | contract | `test_sampling_result.py` |
-| `reindex_sampling_result(SamplingResult(2, {1: 10}, 10), [1, 0]) == {2: 10}` | analytic bit permutation | `test_sampling_result.py::test_reindex_constructed` |
+| `reindex_sampling_result(SamplingResult({1: 10}, 10, 2), [1, 0]) == {2: 10}` | analytic bit permutation | `test_extension_contract.py::test_constructed_result_reindexes_to_logical_order` |
+| `check_engine` passes on `OqtopusEngine(local)` with 4 qubits | the analytic values of `qarp.testing` (§20) | `test_oqtopus_engine.py::test_engine_meets_the_extension_contract` |
 | `device_from_oqtopus` on the device-gateway example topology: `n_qubits`, edge list, `directedness`, gate-set name | the published device-gateway `device_topology.json` example (transcribed verbatim, with its source URL, into `tests/oqtopus_device_topology.py`) | `test_oqtopus_device.py` |
 | `device_from_oqtopus` rejects a coupling naming an unknown qubit | contract | `test_oqtopus_device.py` |
 | `counts_to_sampling_result({"00": 506, "11": 494}, n_qubits=2, n_shots=1000).counts == {0: 506, 3: 494}`; `{"01": 7}` → `{1: 7}` | the OQTOPUS user-API spec example payload and the device-gateway `_remap_counts` docstring ("bit index 0 rightmost") | `test_oqtopus_transport.py::test_counts_bit_order` |
@@ -499,15 +501,14 @@ block) appear only as *additional* rows.
 ## Phases
 
 Each phase is landable and reviewable on its own; Phase 0 is useful without
-the rest (an IBM-style rebase target and a constructible result).
+the rest (an IBM-style rebase target).
 
-### Phase 0 — compiled backend: `sx_rz` target, `SamplingResult` constructor
+### Phase 0 — compiled backend: `sx_rz` target
 
 - [x] `sx_rz_gateset()` + `sx_rz_decompositions()`; `decompose_h_phase_correct`
       moved into the shared table, `controlled_block.cpp` re-uses it (2026-10-16)
 - [x] `decompositions_for` knows `"sx_rz"`; error message lists it (2026-10-16)
-- [x] `SamplingResult` constructor binding with validation (2026-10-16)
-- [x] `QARPX_ABI_VERSION` / `EXPECTED_QARPX_ABI` bumped, same commit (2026-10-16; 18 after the develop merge, 2026-11-17)
+- [x] `QARPX_ABI_VERSION` / `EXPECTED_QARPX_ABI` bumped, same commit (2026-10-16; 19 after the develop merge, 2026-12-16)
 - [x] C++ + Python oracle rows above (2026-10-16)
 - [x] §11 edit (2026-10-16)
 
@@ -607,11 +608,9 @@ Declared during implementation and folded into the sections above:
 - **Bookkeeping after the review round.**  Three files outside the
   green-lit Scope are now listed there: `docs/source/errors.rst` (the
   `RemoteJobError` paragraph), `src/qarpx/python/qarpx.pyi` (the stub
-  `develop` now ships, regenerated for the two bindings) and
-  `tests/test_engines/test_layering.py`.  The ABI bump is 17 → 18 after the
-  `develop` merge.  The `oqtopus-client` floor is `>=1.3` (open item 5).
-  The `SamplingResult` constructor also rejects a negative count and
-  `n_qubits` outside `[0, 63]`, now in its test row.  `CompiledCircuit.n_qubits`
+  `develop` now ships, regenerated) and
+  `tests/test_engines/test_layering.py`.  The `oqtopus-client` floor is `>=1.3` (open item 5).
+  `CompiledCircuit.n_qubits`
   is the block width, not the device width the base comment describes,
   because the counts are already in logical order.  The notebook's device is a
   hand-written three-qubit line, not the device-gateway example; its "VQE
@@ -638,8 +637,8 @@ Declared during implementation and folded into the sections above:
 - **Ported to 0.2.0** (the `develop` merge that brought the `src/` layout).
   `PrimitiveResult` is imported from `_sampling_distribution`.  `batch_run`
   no longer rebuilds by default, so three engine tests build first or pass
-  `rebuild=True`.  The ABI bump is 17 → 18, and `test_montecarlo_gpu.py`,
-  which pins the counter, follows it.  `ci.yml`'s mypy job installs the
+  `rebuild=True`.  `test_montecarlo_gpu.py`, which
+  pins the ABI counter, follows the bump.  `ci.yml`'s mypy job installs the
   `oqtopus` extra so the transport's SDK import resolves, the layering lint
   also matches a three-dot relative import from the subpackage,
   `docs/source/qarp_philosophy.rst` names the engine in the execution layer,
@@ -652,3 +651,10 @@ Declared during implementation and folded into the sections above:
 - **SSE needs its own transport** (Out of scope).  The plan took the SSE
   container for a deployment of the unchanged engine; the client does not
   allow that, and SSE is deferred.
+- **Ported to the extension contract** (§20).  The `SamplingResult`
+  constructor this plan proposed is dropped for the one the contract
+  ships, with its `(counts, n_shots, n_qubits)` order; the ABI bump is
+  18 → 19.  `OqtopusEngine` calls `Engine.__init__`, so an `n_shots` that is
+  not an integer is a `TypeError`, and it passes `check_engine`.  That
+  constructor refuses zero shots, so a mitigated payload whose counts are all
+  zero raises `ValueError` naming the empty payload.

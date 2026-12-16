@@ -6,7 +6,7 @@ generator ``Â = Σ_I a_I σ_I`` is solved from a first-order least-squares
 condition over a Pauli pool, then rendered as a ``TrotterBlock`` circuit.
 
 Statevector-exact, with the full-register Pauli pool.  The state is carried
-forward through the QarpSimulator ``initial_state=`` injection and accumulated
+forward through the host simulator's ``initial_state=`` injection and accumulated
 as a ``CompositeBlock`` (``get_final_state_block``).
 
 Motta et al., *Nat. Phys.* **16**, 205 (2020).
@@ -95,9 +95,11 @@ class QITE(CompositeAlgorithm):
             regularization: Tikhonov ``δ`` on the (routinely singular) ``Re S``.
             trotter_steps, trotter_order: Rendering of ``e^{-i·dtau·Â}`` per
                 step (default Strang, ``O(dtau³)`` rendering error).
-            engine: ``QarpEngine`` only — the statevector
-                carry-forward via ``initial_state=`` is QarpEngine-only (§14);
-                a non-``QarpEngine`` or a routed device raises ``CapabilityError``.
+            engine: An engine with ``supports_initial_state``, whose host
+                statevector carries the state forward through
+                ``initial_state=`` (default ``QarpEngine()``).  Any other
+                engine, enabled noise or a routed device raises
+                ``CapabilityError``.
             verbose: Per-step progress via ``_log_iteration``.
         """
         if not isinstance(hamiltonian, QubitOperator):
@@ -119,10 +121,11 @@ class QITE(CompositeAlgorithm):
 
         if engine is None:
             engine = QarpEngine()
-        if not isinstance(engine, QarpEngine):
+        if not engine.supports_initial_state:
             raise CapabilityError(
-                "QITE requires a QarpEngine (statevector carry-forward via "
-                f"initial_state= is QarpEngine-only); got {type(engine).__name__}."
+                "QITE carries its statevector forward through initial_state=, "
+                f"which needs an engine with supports_initial_state; "
+                f"{type(engine).__name__} does not set it."
             )
 
         # Base accepts primitive=None at runtime (deepcopy guard); QITE has none.
@@ -142,7 +145,7 @@ class QITE(CompositeAlgorithm):
         self.verbose = verbose
 
         self.n_qubits = initial_block.n_qubits
-        self._engine: QarpEngine = engine
+        self._engine: Engine = engine
         self.energy_history: List[float] = []
         self._pool: Optional[List[QubitOperator]] = None
         self._layers: List[AnyBlock] = []

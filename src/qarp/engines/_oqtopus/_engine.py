@@ -69,25 +69,21 @@ class OqtopusEngine(Engine):
         job_name: str = "qarp",
         mitigation_info: Optional[Mapping[str, Any]] = None,
     ):
+        super().__init__(n_shots=n_shots)
         if n_shots is Shots.EXACT:
             raise CapabilityError(
                 "OqtopusEngine: n_shots=qarp.EXACT is not available — a remote "
                 "device samples, and exact readout needs amplitudes it cannot provide."
             )
-        if not isinstance(n_shots, int) or n_shots <= 0:
-            raise ValueError(f"OqtopusEngine: n_shots must be a positive int, got {n_shots!r}")
         if transport is None:
             from ._transport import RemoteOqtopusTransport
 
             transport = RemoteOqtopusTransport()
         self._device_id = device_id
         self._transport = transport
-        self._n_shots = n_shots
         self._timeout = timeout
         self._job_name = job_name
         self._mitigation_info = None if mitigation_info is None else dict(mitigation_info)
-        self._seed = None  # hardware randomness is not seedable
-        self._primitives: list[Runnable] = []
         self._device = device_from_oqtopus(transport.get_device(device_id))
         self._emitter = qx.QASM3Emitter()
 

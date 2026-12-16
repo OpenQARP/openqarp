@@ -53,6 +53,22 @@ a `0.x` minor with whatever else breaks then.
   `delta` stops being HKP's bound, so a public field changes meaning.
   §18 oracles for each.
 
+- **Per-shot seed overlap on the trajectory path.**  A trajectory run seeds
+  shot *s* with `base + s` (`qarp_simulator.cpp:1158`), and `batch_run` seeds
+  set *i* with `seed + i` (`:1261`, mirrored by `QarpEngine._sweep`).  So set
+  *i* + 1 replays set *i*'s per-shot streams shifted by one shot, and noisy
+  `batch_run` sets carry correlated noise.  The circuit stride has the same
+  flaw at scale: `_circuit_seed` steps by 100,003, so circuits of one call
+  share per-shot streams once `n_shots` exceeds 100,003.  Derive per-shot and
+  per-set streams with a hash or `SeedSequence`-style spawn instead of
+  addition.  Every seeded noisy or mid-circuit result changes.  Per-set
+  seeds follow three conventions today: `QarpEngine` uses `seed + i`, the
+  extension template and its notebook spawn from `SeedSequence`, and
+  `tests/minimal_engine.py` runs ordinals on across sets.  An active
+  `PauliChannelTable` always takes the trajectory path, so this now reaches
+  any table user.  Name one convention in §20, and let `check_engine` check
+  it: today it asks only that two sets differ.
+
 ## Additive, no window needed
 
 - **Block interface for remote engines.**  Next up; it gets its own plan.
@@ -66,6 +82,43 @@ a `0.x` minor with whatever else breaks then.
   settled with the OQTOPUS developers: a job type of its own, or a generated
   script in their server-side execution container (`oqtopus_plan.md`, Out of
   scope).
+- **`py.typed` for `qarp`.**  The wheel ships no `src/qarp/py.typed`, so an
+  extension's own mypy treats `qarp` as untyped and checks nothing against
+  it; `qarpx` already ships its stub as `qarpx-stubs`.  Add the marker, check
+  that it lands in the wheel, and extend the CI probe that types `qarpx`
+  outside the checkout to a `qarp` name.
+
+- **Gate-path diagonal kernels beyond two qubits.**  `planning_gate_perf_plan.md`
+  Phase 4 gives `CP`, `CS`, `CSdg`, `CRz` and diagonal fused blocks their own
+  kernels.  Still on the dense paths: `MCZ` with two or more controls (the
+  multi-control dense kernel), diagonal runs wider than `fusion_max_qubits`
+  (a `CP` ladder as one pass: at most 0–30% beyond Phase 4 on qlbm-qarp's MS
+  steps with an obstacle and 20–50% without, a floor proxy), and a diagonal
+  `DenseKernel` in structured programs (`qarp_simulator.cpp`'s `DenseKernel`
+  dispatch, the planner's `_dense` pricing).  Start at `diagonal_kernel.h`.
+- **1-qubit `Custom` through `apply_dense_block`.**  `apply_command` runs a
+  1-qubit `Custom` (every product of the single-qubit fold) through csim's
+  `single_qubit_dense_matrix_gate`: 1.10 ms at 20 qubits and 4.40 ms at 22,
+  one thread, against 0.74 and 2.52 ms through `apply_dense_block` with
+  `k = 1`.  Route it there and re-price `kDensePass[1]` in
+  `simulator/fusion.cpp`; amplitudes change by rounding, so the fusion pins
+  need a look.
+- **A thread team that outlives the gate loop.**  Each csim kernel forks and
+  joins its own team.  `OMP_WAIT_POLICY=active` takes qlbm-qarp's 14-thread
+  32x32 obstacle step from 1.22 to 0.76 s (wake-up 38% of the step) and does
+  nothing reproducible at 64x64 or at 1 thread.  One persistent region around
+  the dispatch loop would make that the default.
+- **csim's x86 SIMD kernels.**  They sit behind `_USE_SIMD`, which no openqarp
+  CMake file defines, so x86 wheels run the scalar loops.  Measure on Linux
+  x86 against Aer's AVX2 kernels before turning it on.
+- **Compose narrow permutations on their own union.**  `Plan.program()` widens
+  each permutation kernel to the running table in `add_permutation`; composing
+  runs of narrow ones on their union first, capped at 20 qubits for memory,
+  moves that cost into planning.  A numpy prototype on qlbm-qarp's 64x64
+  comparator-declared step: program 0.308 → 0.117 s, plan 0.068 → 0.248 s,
+  build unchanged at 0.374 s; a C++ loop might close the 0.09 s a comparator
+  declaration costs there.  Start at `_program.merged` and
+  `Program::add_permutation` (`planning_gate_perf_plan.md`, Phase 2).
 - **A `CHANGELOG.md` line in the PR checklist.**  Nothing asks a PR for its
   `[Unreleased]` entry: `CONTRIBUTING.md` and the PR template do not mention
   the changelog, so a feature can merge without one and the release PR
@@ -73,7 +126,7 @@ a `0.x` minor with whatever else breaks then.
   `.github/PULL_REQUEST_TEMPLATE.md`, struck through for a PR with no
   user-visible change.
 - **Plan text on the plan-only branch.**  `pauli_engine_plan.md` names an
-  ABI bump 8 → 9; the counter is 18.  It names paths under `qarp/` and
+  ABI bump 8 → 9; the counter is 19.  It names paths under `qarp/` and
   `cpp/libqarpx/`; the trees are `src/qarp/` and `src/qarpx/`.  Fix when
   the branch rebases.
 - **Installation docs traps, from a clean-clone walk-through.**  "Checking it
@@ -158,3 +211,23 @@ a `0.x` minor with whatever else breaks then.
   permutation each time: about 0.013 s per 2^22-entry table per set.  Hold
   the tables behind a shared pointer, so substitution copies only the gate
   kernels.
+- **Rebuilding a simulator result with no cbits.**  A trajectory run with
+  `n_cbits == 0` returns one empty `cbit_history` row per shot, and the
+  `SamplingResult` constructor rejects any row when `n_cbits == 0`, so
+  forwarding `cbit_history` verbatim fails.  The guide's merge example
+  special-cases it; the constructor docstring and §14 do not say so.  Accept
+  empty rows, or document the case.
+- **Readout error in `PauliChannelTable`.**  A row after a `Measure` is
+  rejected, because the flip would reach the counts bit but not the
+  recorded cbit, and a row on a later command flips the state only.  No row
+  flips the recorded bit, so a readout error is not expressible.
+- **`check_engine` on a noisy engine checks no value.**  The analytic values
+  run only with `noiseless=True`; the noisy leg checks the modes and one
+  sign.  A wrong noise rate passes.  Add a noisy oracle, for example a
+  one-qubit Pauli channel whose counts follow analytically.
+- **A noiseless sampling-only engine cannot run `requires_noiseless`
+  primitives.**  The noiseless guard reads `provides_amplitudes`, the only sign
+  an engine without a `noise_model` gives that it is noiseless, so an engine
+  that samples exactly but has no amplitudes is refused `PauliShadow`.  A
+  declared `noiseless` capability, defaulting to `provides_amplitudes`, would
+  lift this without breaking an existing engine.

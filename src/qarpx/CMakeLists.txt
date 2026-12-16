@@ -90,6 +90,7 @@ add_library(qarpx
     src/block/conditional_block.cpp
     src/device/architecture.cpp
     src/device/noise_model.cpp
+    src/device/pauli_channel_table.cpp
     src/device/device.cpp
     src/compilation/router.cpp
     src/compilation/sabre.cpp
@@ -118,6 +119,7 @@ add_library(qarpx
     src/parallel/thread_pool.cpp
     src/parallel/mpi_utils.cpp
     src/simulator/dense_kernel.cpp
+    src/simulator/diagonal_kernel.cpp
     src/simulator/fusion.cpp
     src/simulator/pauli_expectation.cpp
     src/simulator/program.cpp

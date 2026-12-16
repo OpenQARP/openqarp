@@ -36,13 +36,94 @@ All notable changes to OpenQARP are recorded here. The format follows
 - The `sx_rz` rebase target, `{X, SX, Rz, CX}`: `qx.sx_rz_gateset()` and the
   `"sx_rz"` rule set, which rewrites every other single-qubit gate as an
   `Rz·SX·Rz` sandwich with its exact global phase.
-- `qx.SamplingResult(n_qubits, counts, n_shots, n_cbits=0)`: a result built
-  from counts produced outside the simulator.
+- The extension contract (conventions §20): what a package outside this
+  repository may build on, and how core treats it.  The `Engine` hooks a
+  third-party engine implements keep their underscored names and are
+  documented, with reserved attribute names and a signature test.  The guide
+  is the new *Extensions* page, and `templates/extension/` is a minimal
+  package to copy, tested in CI.  See
+  `examples/engines/mwe_extension_engine.ipynb`.
+- `qx.PauliChannelTable`: Pauli channels attached to command indices, passed
+  to `QarpSimulator.run` and `batch_run` as `pauli_channels=`.  One-qubit rows
+  carry `(p_x, p_y, p_z)`, two-qubit rows the 15 `PauliChannel2q`
+  probabilities.  A row may name a qubit the command does not touch, so
+  spectator and crosstalk errors are expressible.  An active table takes the
+  trajectory path.
+- A `qx.SamplingResult` constructor, `SamplingResult(counts, n_shots,
+  n_qubits, *, n_cbits=0, cbit_history=())`, with full validation, so an
+  engine written in Python returns the common result type.
+- `qarp.testing`: `check_engine(make_engine)` and
+  `check_resource_modeler(modeler)`, conformance checks against the
+  extension contract that raise `AssertionError` naming the failed check.
+- `Engine.supported_consumes`, the `Consumes` members an engine handles.  The
+  base default is `{COUNTS}`; `QarpEngine` and `CudaqEngine` declare
+  `{COUNTS, AMPLITUDES}`.
+- `Engine.__init__(*, seed=None, n_shots=10_000)`, which a subclass calls
+  first.
+- `qarp.engines.CompiledCircuit`, the compiled-circuit record an engine's
+  hooks receive, is exported.
 
 ### Changed
 
-- The `qarpx` ABI is 18.  An editable checkout reinstalls after pulling,
+- The `qarpx` ABI is 19.  An editable checkout reinstalls after pulling,
   or `import qarp` refuses the old build.
+- Structured execution plans the children of a span wider than 10 qubits
+  before deriving the span's own permutation table, and keeps them when they
+  plan to permutations and classical gates.  Classical gates between
+  permutations join the nearest permutation that covers them.  On
+  qlbm-qarp's multi-speed lattice Boltzmann steps with obstacles, building
+  the program drops from 4.4 to 0.1 s at 32x32 and from 17 to 0.08 s with a
+  specular wall, with the same kernels, or fewer with a specular wall.
+- Deriving a permutation table simulates each distinct sliced stream once and
+  runs the derivation's own loop in parallel instead of each gate: a 32x32
+  wall derives in 1.4 ms on 14 threads instead of 1.05 s.  Some spans the work
+  bound rejected before now derive.
+- `QarpSimulator` runs `CP`, `CS`, `CSdg` and `CRz` as diagonal kernels, a
+  one-control `MCZ` as `CZ`, and a diagonal fused block as one multiply per
+  amplitude.  Fusion keeps a block only when its pass costs less than its
+  gates, with fixed per-kernel prices, so the fused stream is the same at
+  every thread count.  Amplitudes change by floating-point rounding only.
+  One gate-path step of qlbm-qarp's 64x64 lattice with an obstacle drops
+  from 27.2 to 10.9 s at one thread and from 4.0 to 3.1 s at 14.  On
+  registers of about 17 qubits at many threads some two-gate blocks now run
+  unfused: qlbm-qarp's 16x16 step takes 1.48 instead of 1.32 ms at 14
+  threads.
+- `QITE` checks capabilities instead of the engine class: it needs
+  `supports_initial_state` and a host statevector simulator, and the error
+  names the missing capability.
+- A `requires_noiseless` primitive is also rejected by an engine reporting
+  `provides_amplitudes = False`, with or without a `noise_model` attribute.
+- `QarpEngine` and `CudaqEngine` validate `n_shots`: 0 or a negative value is
+  a `ValueError`, a `bool` or a float a `TypeError`.  `np.integer` and
+  `Shots.EXACT` are accepted.
+
+### Fixed
+
+- Circuit plots of hybrid programs.  `plot()` raised `ValueError` for a block
+  with a gate or a reset after a measurement, or with a qubit measured
+  twice, and drew every measurement in the last column.  Measurements are
+  now drawn in time order, a reset as the box `|0>` and a barrier as a
+  dashed line.  A barrier with no qubits was left out of the plot; it now
+  fences every wire.  Gates under a classical condition were drawn as
+  unconditional gates; they are now joined to a classical wire that names
+  the condition (`c0=1`), and the measurement that writes the bit points to
+  the same wire.
+- Circuit plots with long labels.  Gate boxes and block boxes had a fixed
+  size, so a label such as `Ry(0.8)` or a block name ran over its box and
+  over the neighbouring gates.  Boxes and their columns now grow to fit the
+  label at the default figure size; a narrower `figsize` still squeezes
+  them.
+- A primitive with `initial_state` now runs on a register wider than its block:
+  a `QarpEngine` device wider than the block, or a `StateVector` operator wider
+  than the ket.  The extra qubits start in |0⟩.  `Sampler` and `StateVector`
+  raised `ValueError` there, and so did the adjoint gradient.
+- `integrals_from_mf`, `unrestricted_integrals_from_mf`, and
+  `active_space_from_mf` now honor PySCF density fitting and use custom
+  `mf._eri` AO integrals when density fitting is disabled. The change also
+  applies to `fermion_operator_from_mf` through `integrals_from_mf`.
+  `active_space_from_mf` transforms only active MOs, preserves the high-spin
+  ROHF reference occupations, and raises `ValueError` for invalid active
+  windows that previously returned incorrect results.
 
 ## [0.2.0] - 2026-11-13
 

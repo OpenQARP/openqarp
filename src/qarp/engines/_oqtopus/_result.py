@@ -29,7 +29,7 @@ def counts_to_sampling_result(
     Raises:
         ValueError: a key whose width is not the register width, a wiring
             naming a qubit outside ``range(n_qubits)``, or counts that do not
-            sum to ``n_shots`` (exceed it, when ``mitigated``).
+            sum to ``n_shots`` (exceed it or sum to 0, when ``mitigated``).
     """
     if wiring is None:
         wiring = list(range(n_qubits))
@@ -55,4 +55,7 @@ def counts_to_sampling_result(
     total = sum(out.values())
     if total > n_shots or (total != n_shots and not mitigated):
         raise ValueError(f"counts_to_sampling_result: counts sum to {total} but n_shots={n_shots}")
-    return qx.SamplingResult(n_qubits, out, total)
+    if total == 0:
+        raise ValueError("counts_to_sampling_result: the payload holds no counts")
+    # Mapping is invariant in its key type, so the stub refuses a dict[int, int].
+    return qx.SamplingResult({k: n for k, n in out.items()}, total, n_qubits)

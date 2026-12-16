@@ -57,6 +57,8 @@ def test_mitigated_counts_take_the_returned_total_as_shots():
 def test_mitigated_counts_above_the_shot_count_are_refused():
     with pytest.raises(ValueError, match="n_shots"):
         counts_to_sampling_result({"00": 7}, n_qubits=2, n_shots=6, mitigated=True)
+    with pytest.raises(ValueError, match="no counts"):
+        counts_to_sampling_result({"00": 0, "11": 0}, n_qubits=2, n_shots=6, mitigated=True)
 
 
 # ── LocalOqtopusTransport ────────────────────────────────────────────────
