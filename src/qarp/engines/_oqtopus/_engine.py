@@ -246,7 +246,7 @@ class OqtopusEngine(Engine):
                 job_ids.append(
                     self._transport.submit(
                         program=program,
-                        shots=shots,
+                        shots=int(shots),
                         device_id=self._device_id,
                         name=name,
                         mitigation_info=self._mitigation_info,

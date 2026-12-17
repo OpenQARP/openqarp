@@ -225,6 +225,18 @@ def test_job_names_carry_prefix_primitive_and_index():
     assert _submits(transport)[0]["shots"] == 10
 
 
+def test_numpy_shot_counts_reach_the_transport_as_int():
+    """The client's job model validates strictly and refuses ``np.int64``."""
+    transport = LocalOqtopusTransport(n_qubits=1, seed=1)
+    eng = OqtopusEngine("local", transport=transport)
+    eng.build([Sampler(ket=_ry_ket(0.4), n_shots=np.int64(10))])
+    eng.run()
+    eng.batch_run([Sampler(ket=_ry_ket(0.4))], [{}], n_shots=np.int64(20), rebuild=True)
+    shots = [e["shots"] for e in _submits(transport)]
+    assert shots == [10, 20]
+    assert [type(n) for n in shots] == [int, int]
+
+
 def test_mitigation_info_forwarded():
     transport = LocalOqtopusTransport(n_qubits=1, seed=1)
     m = {"ro_error_mitigation": "pseudo_inverse"}

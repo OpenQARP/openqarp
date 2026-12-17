@@ -461,6 +461,7 @@ block) appear only as *additional* rows.
 | `Device(gate_set=sx_rz_gateset(), architecture=line)` through `compile_for_device`: `P_final⁻¹·U_routed·P_initial` equals the unrouted unitary up to phase | the §14 routing oracle | `test_target_rules.py::test_sx_rz_routed_device` |
 | `decompositions_for` with an unknown tag still throws and the message lists `"sx_rz"` | contract | `test_decomposition_table.cpp` |
 | `reindex_sampling_result(SamplingResult({1: 10}, 10, 2), [1, 0]) == {2: 10}` | analytic bit permutation | `test_extension_contract.py::test_constructed_result_reindexes_to_logical_order` |
+| `np.int64` shots on a primitive or in `batch_run` reach the transport as `int` | contract (the client's strict integer field) | `test_oqtopus_engine.py::test_numpy_shot_counts_reach_the_transport_as_int` |
 | `check_engine` passes on `OqtopusEngine(local)` with 4 qubits | the analytic values of `qarp.testing` (§20) | `test_oqtopus_engine.py::test_engine_meets_the_extension_contract` |
 | `device_from_oqtopus` on the device-gateway example topology: `n_qubits`, edge list, `directedness`, gate-set name | the published device-gateway `device_topology.json` example (transcribed verbatim, with its source URL, into `tests/oqtopus_device_topology.py`) | `test_oqtopus_device.py` |
 | `device_from_oqtopus` rejects a coupling naming an unknown qubit | contract | `test_oqtopus_device.py` |
@@ -658,3 +659,5 @@ Declared during implementation and folded into the sections above:
   not an integer is a `TypeError`, and it passes `check_engine`.  That
   constructor refuses zero shots, so a mitigated payload whose counts are all
   zero raises `ValueError` naming the empty payload.
+- **NumPy shot counts.**  The engine hands the transport an `int`: the client's
+  job model refuses the `np.int64` that a primitive or `batch_run` may carry.
