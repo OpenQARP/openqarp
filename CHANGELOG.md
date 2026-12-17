@@ -80,7 +80,7 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ### Changed
 
-- The `qarpx` ABI is 19.  An editable checkout reinstalls after pulling,
+- The `qarpx` ABI is 20.  An editable checkout reinstalls after pulling,
   or `import qarp` refuses the old build.
 - Structured execution plans the children of a span wider than 10 qubits
   before deriving the span's own permutation table, and keeps them when they

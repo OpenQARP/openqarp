@@ -576,5 +576,6 @@ Settled in review (numerics and architecture peer reviews of this plan):
   capabilities (hook table, capability list, `Engine` docstring, the
   *Extensions* page and the pinned defaults), `check_engine` reads a cbit
   back on an engine that declares it, and the rejection message names the
-  attribute as the `initial_state` one does.  Both branches had set the ABI
-  to 18, so it is 19.
+  attribute as the `initial_state` one does.
+- Merge with `OqtopusEngine` (#60): both branches had set the ABI to 19, so
+  it is 20.

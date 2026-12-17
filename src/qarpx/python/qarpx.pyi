@@ -40,7 +40,7 @@ def _blas_pool_workers() -> int:
 def _configured_thread_count() -> int:
     """Internal: the worker count every qarpx parallel layer uses."""
 
-__abi_version__: int = 19
+__abi_version__: int = 20
 
 __source_dir__: str
 
