@@ -40,7 +40,7 @@ def _blas_pool_workers() -> int:
 def _configured_thread_count() -> int:
     """Internal: the worker count every qarpx parallel layer uses."""
 
-__abi_version__: int = 18
+__abi_version__: int = 19
 
 __source_dir__: str
 
@@ -1171,6 +1171,8 @@ class Incompatibility:
 def clifford_t_gateset() -> GateSet: ...
 
 def clifford_t_rz_gateset() -> GateSet: ...
+
+def sx_rz_gateset() -> GateSet: ...
 
 def full_gateset_1q() -> GateSet: ...
 

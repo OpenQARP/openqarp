@@ -71,6 +71,17 @@ a `0.x` minor with whatever else breaks then.
 
 ## Additive, no window needed
 
+- **Block interface for remote engines.**  Next up; it gets its own plan.
+  `OqtopusEngine` flattens every block to OpenQASM 3 with its values bound,
+  one program per parameter set, so the service never sees symbols or
+  structure and a parameter-shift gradient resubmits the same circuit for
+  every shift.  Sending the block itself needs a stable, versioned format
+  for blocks, symbols included: `SimpleBlock`, `QFTBlock` and `qx.Param`
+  cannot be pickled, and OpenQASM 3 keeps symbols but not structure.  The
+  receiving side needs OpenQARP installed, and its shape is still to be
+  settled with the OQTOPUS developers: a job type of its own, or a generated
+  script in their server-side execution container (`oqtopus_plan.md`, Out of
+  scope).
 - **`py.typed` for `qarp`.**  The wheel ships no `src/qarp/py.typed`, so an
   extension's own mypy treats `qarp` as untyped and checks nothing against
   it; `qarpx` already ships its stub as `qarpx-stubs`.  Add the marker, check
@@ -114,10 +125,10 @@ a `0.x` minor with whatever else breaks then.
   writes it by hand.  Add an author checkbox to both paths of
   `.github/PULL_REQUEST_TEMPLATE.md`, struck through for a PR with no
   user-visible change.
-- **Plan text on the plan-only branches.**  `pauli_engine_plan.md` names an
-  ABI bump 8 → 9 and `oqtopus_plan.md` 15 → 16; the counter is 17.  Both
-  name paths under `qarp/` and `cpp/libqarpx/`; the trees are `src/qarp/`
-  and `src/qarpx/`.  Fix when each branch rebases.
+- **Plan text on the plan-only branch.**  `pauli_engine_plan.md` names an
+  ABI bump 8 → 9; the counter is 19.  It names paths under `qarp/` and
+  `cpp/libqarpx/`; the trees are `src/qarp/` and `src/qarpx/`.  Fix when
+  the branch rebases.
 - **Installation docs traps, from a clean-clone walk-through.**  "Checking it
   worked" runs `pytest` after a plain `pip install .`, which installs no
   pytest, and sends C++ tests to `bootstrap_qarpx.py --with-tests`, which
@@ -128,6 +139,32 @@ a `0.x` minor with whatever else breaks then.
   the backend silently rebuilds serial.  `build_docs.sh` says one intersphinx
   warning remains; the build shows nineteen duplicate-description warnings
   for `SamplingDistribution`, documented twice on `docs/api/qarp.rst`.
+- **`OqtopusEngine` checks the device basis at construction.**  The
+  transport's `get_device` serves the topology JSON only and
+  `device_from_oqtopus` assumes `x, sx, rz, cx`, so a device with another
+  basis fails the job at the gateway, after queuing.  The cloud record's
+  `basis_gates` is maintained by hand and is not authoritative; the OQTOPUS
+  developers plan to have the gateway publish its supported gates.  Once it
+  does, widen `get_device` to carry that list, have `LocalOqtopusTransport`
+  serve the `sx_rz` set by default, and raise `CapabilityError` when the
+  four are not all present.  Start at `src/qarp/engines/_oqtopus/_transport.py`
+  and `src/qarp/devices/_oqtopus.py`.
+- **`OqtopusEngine` checks the device's shot limit before submitting.**
+  The gateway reports `max_shots` but nothing enforces it, and the cloud
+  device record does not carry it, so an `n_shots` above the device's limit
+  queues and may fail at runtime.  The OQTOPUS developers can add the field
+  and submit-time validation.  Once the record carries it, have
+  `get_device` pass it through and raise `CapabilityError` at `build` when a
+  primitive's resolved shots exceed it; no fixed cap, the limit varies by
+  device.  Start at `src/qarp/engines/_oqtopus/_transport.py` (`oqtopus_plan.md`
+  open item 8).
+- **Refuse readers of the per-shot register on a counts-only engine.**
+  `CuttingPrimitive` and the QPD path read `cbit_history`, which
+  `OqtopusEngine` leaves empty, and raise `RuntimeError` at `run`, after the
+  job has run.  Add `requires_cbit_history` on the two primitives and
+  `provides_cbit_history` on engines, checked in `Engine.build` next to the
+  `requires_noiseless` check in `src/qarp/engines/_engine.py`; the engines
+  package cannot name the primitives (`test_layering.py`).
 - **`QARP_BLAS_THREADS` default on bare metal.**  The `limit` default
   and the pool's standing as opt-in rest on WSL2 timings, where OpenBLAS
   at 12 threads is slow on its own.  Repeat the Threads measurements of

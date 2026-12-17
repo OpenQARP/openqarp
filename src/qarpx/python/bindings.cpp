@@ -375,7 +375,7 @@ static nb::object block_py_deepcopy(nb::handle self, nb::dict memo) {
 
 // Bump together with EXPECTED_QARPX_ABI in src/qarp/_abi.py — same commit —
 // whenever a binding signature, enum, or class shape changes (§15).
-#define QARPX_ABI_VERSION 18
+#define QARPX_ABI_VERSION 19
 
 NB_MODULE(qarpx, m) {
     qarpx::init_threading();
@@ -1118,6 +1118,7 @@ NB_MODULE(qarpx, m) {
         .def_ro("reason", &Incompatibility::reason);
     m.def("clifford_t_gateset", &clifford_t_gateset);
     m.def("clifford_t_rz_gateset", &clifford_t_rz_gateset);
+    m.def("sx_rz_gateset", &sx_rz_gateset);
     m.def("full_gateset_1q", &full_gateset_1q);
     m.def("full_gateset_2q", &full_gateset_2q);
     m.def("full_gateset_1q_2q", &full_gateset_1q_2q);
