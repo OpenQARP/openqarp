@@ -1118,6 +1118,7 @@ NB_MODULE(qarpx, m) {
         .def_ro("reason", &Incompatibility::reason);
     m.def("clifford_t_gateset", &clifford_t_gateset);
     m.def("clifford_t_rz_gateset", &clifford_t_rz_gateset);
+    m.def("sx_rz_gateset", &sx_rz_gateset);
     m.def("full_gateset_1q", &full_gateset_1q);
     m.def("full_gateset_2q", &full_gateset_2q);
     m.def("full_gateset_1q_2q", &full_gateset_1q_2q);

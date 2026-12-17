@@ -260,3 +260,10 @@ def test_constructed_result_feeds_a_primitive():
     prim.build()
     dist = prim.run([qx.SamplingResult({0b01: 6, 0b11: 2}, 8, 2)])
     assert dict(dist) == {(1, 0): 0.75, (1, 1): 0.25}
+
+
+def test_constructed_result_reindexes_to_logical_order():
+    """Logical qubit 0 on physical qubit 1: key 0b01 becomes 0b10."""
+    physical = qx.SamplingResult({0b01: 10}, 10, 2)
+    logical = qx.reindex_sampling_result(physical, [1, 0])
+    assert (logical.counts, logical.n_shots) == ({0b10: 10}, 10)
