@@ -5,6 +5,7 @@ of the end-of-shot classical register.
 """
 
 import operator
+from collections.abc import Mapping, Set
 from typing import Optional, Sequence, Union
 
 from ..._sampling_distribution import (
@@ -83,8 +84,11 @@ class Sampler(PrimitiveAlgorithm):
     def measured_cbits(self, value: Optional[Sequence[int]]) -> None:
         if value is not None:
             # Key position i is cbit value[i], so the order must be the caller's.
-            if isinstance(value, (set, frozenset)):
-                raise TypeError("measured_cbits must be ordered, not a set")
+            if isinstance(value, (Set, Mapping)):
+                raise TypeError(
+                    "measured_cbits must be an ordered sequence of cbit indices, "
+                    f"not a {type(value).__name__}"
+                )
             value = [_cbit_index(c) for c in value]
             if not value:
                 raise ValueError("measured_cbits must name at least one cbit")

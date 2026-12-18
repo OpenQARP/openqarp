@@ -611,7 +611,18 @@ Settled in review (numerics and architecture peer reviews of this plan):
 - Second review: `IQPE.n_bits` is read-only, like `dynamic`; `build()` and
   `run()` clear the previous result first, so one that raises leaves none;
   `IQPERoundBlock` refuses a non-finite `correction`.
-- Second review: `check_engine` reads the cbits through `batch_run` as well
+- Second review: a dynamic `run()` compares the engine's built primitives
+  with its own sampler before running, not the results after: the other
+  algorithm's circuits are not executed, and one with free symbols no longer
+  raises its own error first.
+- Second review: `Sampler.measured_cbits` refuses a mapping as it refuses a
+  set; a dict was read as its keys.
+- Second review: the polar step made `Program.add_controlled_powers` right
+  for a unitary only, while its docstring promised `matrix**exponent`:
+  `diag(1, 1.001)` at 2^10 gave 0.547 for 2.783.  The docstring now states
+  that the matrix must be unitary, and the stub is regenerated; a check
+  would cost one `2^n × 2^n` product per kernel, and the planner passes
+  unitaries only.  The signature is unchanged, so no ABI bump.
   as `run`, which reach the results through different hooks.
 - Second review, statements corrected: the classical loop is cheap up to
   about 8 qubits and possible up to 12 (each round's kernel squares a

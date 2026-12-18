@@ -272,7 +272,13 @@ def test_empty_cbit_list_rejected():
 
 @pytest.mark.parametrize(
     "cbits, error",
-    [([True], TypeError), ({0, 1}, TypeError), ([0.0], TypeError), ([-1], ValueError)],
+    [
+        ([True], TypeError),
+        ({0, 1}, TypeError),
+        ({0: 1}, TypeError),
+        ([0.0], TypeError),
+        ([-1], ValueError),
+    ],
 )
 def test_malformed_cbits_rejected_on_assignment(cbits, error):
     with pytest.raises(error):

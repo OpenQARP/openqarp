@@ -1445,7 +1445,9 @@ NB_MODULE(qarpx, m) {
         .def("add_dense", &Program::add_dense, "qubits"_a, "matrix"_a)
         .def("add_controlled_powers", &Program::add_controlled_powers,
              "controls"_a, "exponents"_a, "targets"_a, "matrix"_a,
-             "matrix**exponents[j] on targets wherever control j is |1>.")
+             "matrix**exponents[j] on targets wherever control j is |1>.  The matrix "
+             "must be unitary: powers of 2**8 and above are projected back onto the "
+             "unitaries.")
         .def("kinds", &Program::kinds)
         .def("__len__", [](const Program& p) { return p.kernels().size(); })
         .def_prop_ro("min_register_width", &Program::min_register_width)

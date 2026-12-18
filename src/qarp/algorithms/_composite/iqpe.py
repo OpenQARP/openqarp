@@ -177,15 +177,15 @@ class IQPE(CompositeAlgorithm):
         self._clear()
         sampler = cast(Sampler, self.primitive)
         if self._dynamic:
-            results = self.engine.run()
             # Another algorithm built on this engine since build() replaces
-            # its primitives; our sampler then never ran.
-            if len(results) != 1 or results[0] is not sampler.result:
+            # its primitives: run() would execute that algorithm's circuits.
+            built = self.engine._primitives
+            if len(built) != 1 or built[0] is not sampler:
                 raise ValueError(
                     "the engine was rebuilt by another algorithm after IQPE.build(); "
                     "call build() again, or give each algorithm its own engine"
                 )
-            self.distribution = cast(SamplingDistribution, results[0])
+            self.distribution = cast(SamplingDistribution, self.engine.run()[0])
             modal, self.result_probability = self.distribution.most_likely()
             return self._record(modal)
         bits: list[int] = []

@@ -1570,7 +1570,9 @@ class Program:
     def add_dense(self, qubits: Sequence[int], matrix: Annotated[NDArray[numpy.complex128], dict(shape=(None, None), order='F')]) -> None: ...
 
     def add_controlled_powers(self, controls: Sequence[int], exponents: Sequence[int], targets: Sequence[int], matrix: Annotated[NDArray[numpy.complex128], dict(shape=(None, None), order='F')]) -> None:
-        """matrix**exponents[j] on targets wherever control j is |1>."""
+        """
+        matrix**exponents[j] on targets wherever control j is |1>.  The matrix must be unitary: powers of 2**8 and above are projected back onto the unitaries.
+        """
 
     def kinds(self) -> list[str]: ...
 

@@ -509,3 +509,23 @@ def test_dynamic_run_after_a_foreign_build_raises():
     with pytest.raises(ValueError, match="rebuilt by another algorithm"):
         first.run()
     assert first.build().run() == 3 / 16
+
+
+def test_dynamic_run_refuses_a_foreign_build_before_running_it():
+    """The engine now holds another algorithm's circuit, one that cannot run
+    without parameters: ``run()`` must refuse before executing it."""
+    engine = QarpEngine(seed=3)
+    iqpe = IQPE(
+        ComputationalBasisStateBlock([1]),
+        _phase_u(3 / 16),
+        M,
+        dynamic=True,
+        primitive=Sampler(n_shots=50),
+        engine=engine,
+    ).build()
+    free = SimpleBlock(1, name="free")
+    free.ry(0, Symbol("theta"))
+    engine.build([Sampler(ket=free.build(), n_shots=50)])
+    with pytest.raises(ValueError, match="rebuilt by another algorithm"):
+        iqpe.run()
+    assert iqpe.build().run() == 3 / 16
