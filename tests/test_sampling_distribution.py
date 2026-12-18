@@ -8,6 +8,7 @@ import copy
 import pickle
 import random
 import typing
+from collections import Counter
 from functools import reduce
 from itertools import product
 from math import cos, prod, sin, sqrt
@@ -20,7 +21,7 @@ from hypothesis import strategies as st
 
 import qarp
 from qarp import SamplingDistribution
-from qarp._sampling_distribution import pack_bits
+from qarp._sampling_distribution import distribution_from_cbits, pack_bits
 from qarp.algorithms import Sampler
 from qarp.blocks import SimpleBlock
 from qarp.engines import QarpEngine
@@ -651,3 +652,57 @@ def test_n_shots_is_kept_validated_and_ignored_by_equality():
     assert sampled.marginal([0]).n_shots == 100
     with pytest.raises(ValueError):
         SamplingDistribution([0], [1.0], 1, n_shots=-1)
+
+
+# ── classical-register readout ───────────────────────────────────────────
+
+
+class _Register:
+    """A result carrying only a classical register, as ``qx.SamplingResult``
+    exposes it."""
+
+    def __init__(self, history, n_cbits, n_shots=None):
+        self.cbit_history = history
+        self.n_cbits = n_cbits
+        self.n_shots = len(history) if n_shots is None else n_shots
+
+
+def test_cbit_distribution_counts_hand_written_register():
+    history = [[True, False, True]] * 3 + [[False, False, True]]
+    dist = distribution_from_cbits(_Register(history, 3), [0, 2])
+    assert dict(dist) == {(1, 1): 0.75, (0, 1): 0.25}
+    assert dist.n_shots == 4
+    assert dist.n_bits_measured == 2
+    assert list(dist.outcomes) == [2, 3]
+
+
+def test_cbit_distribution_key_position_follows_the_cbit_list():
+    history = [[True, False, False]]
+    assert dict(distribution_from_cbits(_Register(history, 3), [2, 1, 0])) == {(0, 0, 1): 1.0}
+
+
+def test_cbit_distribution_rejects_a_short_history():
+    with pytest.raises(ValueError, match="holds 2 shot"):
+        distribution_from_cbits(_Register([[True], [False]], 1, n_shots=3), [0])
+
+
+def test_cbit_distribution_rejects_an_empty_register():
+    with pytest.raises(ValueError, match="no shots"):
+        distribution_from_cbits(_Register([], 1), [0])
+
+
+def test_cbit_distribution_rejects_an_unrecorded_cbit():
+    with pytest.raises(ValueError, match="has 1 bit"):
+        distribution_from_cbits(_Register([[True]], 1), [1])
+
+
+@pytest.mark.parametrize("n_cbits", [64, 70])
+def test_cbit_distribution_wider_than_int64_matches_a_counter(n_cbits):
+    rng = random.Random(n_cbits)
+    history = [[rng.random() < 0.5 for _ in range(n_cbits)] for _ in range(40)]
+    history += history[:10]
+    cbits = list(range(n_cbits))[::-1]
+    rng.shuffle(cbits)
+    expected = Counter(tuple(int(row[c]) for c in cbits) for row in history)
+    dist = distribution_from_cbits(_Register(history, n_cbits), cbits)
+    assert dict(dist) == {k: v / len(history) for k, v in expected.items()}

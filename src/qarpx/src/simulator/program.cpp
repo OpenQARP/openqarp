@@ -30,11 +30,6 @@ namespace {
 // team only from QULACS_PARALLEL_NQUBIT_THRESHOLD.
 constexpr unsigned kParallelThreshold = 13;
 
-// A derived column is a basis state when its amplitude is within this of 1
-// and every other entry within it of 0 (§14): the kernel then applies the
-// exact permutation, so a span closer than this to one is snapped to it.
-constexpr double kBasisTolerance = 1e-10;
-
 // Widest register a table may span: 2^26 entries is 512 MB of uint64.
 constexpr std::size_t kMaxTableQubits = 26;
 
@@ -160,7 +155,8 @@ struct GateView {
     bool             classical = false;
 };
 
-// Numerical tolerance for "this matrix entry is zero" when classifying qubits.
+// Largest matrix entry read as zero when classifying which qubits a gate
+// couples; restricted_table lowers it for a tight tolerance.
 constexpr double kZero = 1e-14;
 
 bool is_classical_gate(GateType g) {
@@ -358,10 +354,14 @@ namespace detail {
 // once per distinct sliced stream.
 std::optional<std::vector<uint64_t>> restricted_table(
     const std::vector<Command>& local, std::size_t k,
-    uint32_t max_rest, uint32_t max_work_log2, uint64_t* work, unsigned team) {
+    uint32_t max_rest, uint32_t max_work_log2, uint64_t* work, unsigned team, double tolerance) {
     const QarpSimulator sim;
     std::vector<GateView> gates;
     cd                    global_phase{1.0, 0.0};
+    // A coupling read as zero is never simulated, so it escapes the checks
+    // below: spread over the gates, the dropped entries stay within `tolerance`.
+    const double zero =
+        std::min(kZero, tolerance / static_cast<double>(std::max<std::size_t>(local.size(), 1)));
     for (const auto& c : local) {
         if (c.gate == GateType::Barrier || c.gate == GateType::Id) continue;
         if (c.gate == GateType::GPhase) {
@@ -379,7 +379,7 @@ std::optional<std::vector<uint64_t>> restricted_table(
                 bool couples = false;
                 for (Eigen::Index r = 0; !couples && r < g.unitary.rows(); ++r)
                     for (Eigen::Index col = 0; col < g.unitary.cols(); ++col)
-                        if ((((r ^ col) >> b) & 1) && std::abs(g.unitary(r, col)) > kZero) {
+                        if ((((r ^ col) >> b) & 1) && std::abs(g.unitary(r, col)) > zero) {
                             couples = true;
                             break;
                         }
@@ -536,7 +536,7 @@ std::optional<std::vector<uint64_t>> restricted_table(
                 if (m > best) { best = m; y = j; }
             }
             for (uint64_t j = 0; j < R; ++j)
-                if (j != y && std::abs(col[j]) > kBasisTolerance) {
+                if (j != y && std::abs(col[j]) > tolerance) {
                     failed.store(true, std::memory_order_relaxed);
                     return;
                 }
@@ -585,7 +585,7 @@ std::optional<std::vector<uint64_t>> restricted_table(
         const uint64_t cur   = slicer.walk(start, nullptr, &phase);
         const std::size_t g  = group_of[a];
         for (uint64_t x = 0; x < R; ++x) {
-            if (std::abs(peaks[g * R + x] * phase - cd{1.0, 0.0}) > kBasisTolerance)
+            if (std::abs(peaks[g * R + x] * phase - cd{1.0, 0.0}) > tolerance)
                 return std::nullopt;
             table[start | deposit_bits(x, rest.data(), rest.size())] =
                 cur | deposit_bits(rows[g * R + x], rest.data(), rest.size());
@@ -862,7 +862,18 @@ void apply_controlled_powers(const ControlledPowersKernel& k, std::vector<cd>& s
     std::vector<Eigen::MatrixXcd> squares;
     squares.reserve(static_cast<std::size_t>(n_squares));
     if (n_squares > 0) squares.push_back(k.matrix);
-    for (int b = 1; b < n_squares; ++b) squares.push_back(squares.back() * squares.back());
+    for (int b = 1; b < n_squares; ++b) {
+        Eigen::MatrixXcd sq = squares.back() * squares.back();
+        // Squaring doubles the departure from unitarity; a Newton-Schulz
+        // polar step, X(3I - X^H X)/2, every 8 squarings keeps a power's
+        // of the order of 2^8 times that of the matrix itself.
+        if (b % 8 == 0) {
+            Eigen::MatrixXcd g = -(sq.adjoint() * sq);
+            g.diagonal().array() += 3.0;
+            sq = 0.5 * sq * g;
+        }
+        squares.push_back(std::move(sq));
+    }
     std::unordered_map<uint64_t, Eigen::MatrixXcd> products;
     for (auto e : k.exponents) {
         if (std::popcount(e) < 2 || products.count(e)) continue;
@@ -913,13 +924,15 @@ void apply_controlled_powers(const ControlledPowersKernel& k, std::vector<cd>& s
 std::optional<std::vector<uint64_t>> permutation_table(const std::vector<Command>&  commands,
                                                        const std::vector<uint32_t>& qubits,
                                                        uint32_t                     max_rest,
-                                                       uint32_t                     max_work_log2) {
+                                                       uint32_t                     max_work_log2,
+                                                       double                       tolerance) {
     check_distinct(qubits, "permutation_table");
     if (qubits.empty() || qubits.size() > kMaxTableQubits) return std::nullopt;
     auto local = to_local(commands, qubits);
     if (!local) return std::nullopt;
     if (auto t = classical_table(*local, qubits.size())) return t;
-    return detail::restricted_table(*local, qubits.size(), max_rest, max_work_log2);
+    return detail::restricted_table(*local, qubits.size(), max_rest, max_work_log2, nullptr, 0,
+                                    tolerance);
 }
 
 Eigen::MatrixXcd local_unitary_of(const std::vector<Command>&  commands,

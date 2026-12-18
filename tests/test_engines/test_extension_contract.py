@@ -86,6 +86,7 @@ def test_capability_defaults_are_pinned():
 
     assert Engine.supported_consumes == frozenset({Consumes.COUNTS})
     assert Engine.supports_initial_state is False
+    assert Engine.supports_cbit_readout is False
     assert Engine.gradient_methods == frozenset()
     assert isinstance(inspect.getattr_static(Engine, "provides_amplitudes"), property)
     assert [f.name for f in dataclasses.fields(CompiledCircuit)] == COMPILED_CIRCUIT_FIELDS
