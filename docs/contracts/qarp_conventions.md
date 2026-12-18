@@ -39,6 +39,7 @@ The load-bearing rules in one place; details in the linked sections.
 | **Rebase is total** — output holds only target-set gates + true meta; `Custom` flows through only when the target admits it | §16 |
 | **Resource vectors: `None` is unknown, never `0`**; counted and modeled fields never mix | §19 |
 | **Extensions build on a named stable surface**: `__all__`, the `Engine` hook table, the listed `qarpx` names; nothing in this repository imports an extension, and `qarp` dispatches on declared capabilities | §20 |
+| **Domain toolkits live in `qarp.toolkits`**: core never imports them, and they import only core's public paths | §15 |
 
 ## 1. Endianness
 
@@ -883,6 +884,22 @@ How circuits run.
   pulling blocks/algorithms/operators would add ~3.2 s to every import,
   including one that only wanted `qarp.EXACT`.  (`from qarp import *` pays the
   full cost, as it does in numpy.)
+- **Domain toolkits live in `qarp.toolkits`.** A toolkit is the classical side of one
+  application domain, maintained and released with `qarp`: it states a problem in that
+  domain's terms, turns it into objects core takes and reads results back.  In this
+  clause, core is every other part of `qarp`.
+  `qarp.toolkits` declares each toolkit as a namespace and imports none.  Core never
+  imports a toolkit, a toolkit never imports another or `qarpx`, and a toolkit reaches
+  core through public paths only (`qarp._lazy` excepted).  No toolkit class inherits
+  from a core class (`qarp.errors` excepted), so a toolkit defines no block or algorithm
+  class; it may return core blocks it builds and call core algorithms.
+  `tests/test_conventions_toolkits.py` enforces this paragraph.
+
+  A block that needs its own class goes to `qarp.blocks`.  A core class never takes a
+  toolkit's type: it takes core types (arrays, operators, blocks, callables), or a
+  Protocol declared in core whose signatures use only core, NumPy, SymPy and
+  standard-library types and whose every member it uses.  The reviewer enforces this
+  paragraph.
 - **Optional dependencies gate the export, not the import.** A symbol needing an
   extra is re-exported inside an explicit
   `if importlib.util.find_spec("<dep>") is not None:` guard, and its `__all__`
@@ -917,7 +934,7 @@ How circuits run.
   this is a convention the reviewer enforces, not an `ImportError`.
 - **Changing a convention is a deliberate edit here first.** Update this document, then make the
   code match. Numerical drift from this doc is a bug, not a new convention.
-- **Narrative docs are gated.** Python code-blocks in `docs/source/*.rst` are
+- **Narrative docs are gated.** Python code-blocks in `docs/source/**/*.rst` are
   checked against the live API (`scripts/ci/check_docs_code.py`): every
   `from qarp… import X` must resolve, and no block may use an unbound name.
   Opt a block out with `.. docs-lint: skip <reason>`.

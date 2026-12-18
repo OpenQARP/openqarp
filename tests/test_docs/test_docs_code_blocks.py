@@ -74,7 +74,7 @@ def test_is_import_symbol_partitions_check_a_from_check_b():
 
 def test_no_unbaselined_or_stale_import_resolution_findings():
     """Check-A analogue of the CLI's --static pass: every real dead import on
-    docs/source/*.rst resolves cleanly.
+    docs/source/**/*.rst resolves cleanly.
 
     Supersedes the Phase-0-only pin against the exact 27-symbol inventory in
     the plan's "Why" section (removed here, in Phase 1, rather than carried
@@ -90,7 +90,7 @@ def test_no_unbaselined_or_stale_import_resolution_findings():
     owned: set[str] = set(load_baseline(None))
 
     found_keys = []
-    for rst_path in sorted((repo_root() / "docs" / "source").glob("*.rst")):
+    for rst_path in sorted((repo_root() / "docs" / "source").rglob("*.rst")):
         blocks = extract_blocks(rst_path)
         for block, symbol in unresolved_imports(blocks):
             found_keys.append(baseline_key(rst_path, symbol))

@@ -18,7 +18,7 @@ _XREF = re.compile(r":(?:class|func|mod|meth|attr|data|exc|obj):`~?(qarp(?:\.\w+
 
 def _targets():
     seen = {}
-    for path in sorted((_REPO / "docs" / "source").glob("*.rst")) + sorted(
+    for path in sorted((_REPO / "docs" / "source").rglob("*.rst")) + sorted(
         (_REPO / "src" / "qarp").rglob("*.py")
     ):
         for m in _XREF.finditer(path.read_text(encoding="utf-8")):

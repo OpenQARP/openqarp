@@ -359,10 +359,10 @@ Domain code
 -----------
 
 Domain code, such as problem builders, encodings and result recovery, that may
-later move into OpenQARP follows the rules for in-tree domain code.  It
-returns instances of ``qarp`` block classes built from its own objects instead
-of defining block or algorithm classes, reaches ``qarp`` through public names
-only, and does not import ``qarpx``.
+later move into OpenQARP follows the rules for in-tree domain code, which the
+:doc:`toolkits` page gives.  It returns instances of ``qarp`` block classes built
+from its own objects instead of defining block or algorithm classes, reaches
+``qarp`` through public names only, and does not import ``qarpx``.
 
 Testing an extension
 --------------------
