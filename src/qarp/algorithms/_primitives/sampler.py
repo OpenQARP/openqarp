@@ -58,6 +58,7 @@ class Sampler(PrimitiveAlgorithm):
     supported_targets = frozenset({Target.SAMPLING})
     accepts_initial_state = True
     _measured_cbits: Optional[list[int]] = None
+    _supports_exact: bool = True
 
     def __init__(
         self,
@@ -88,8 +89,16 @@ class Sampler(PrimitiveAlgorithm):
             if not value:
                 raise ValueError("measured_cbits must name at least one cbit")
         self._measured_cbits = value
-        # An exact result carries no classical register.
-        self.supports_exact = value is None and type(self).supports_exact
+
+    @property
+    def supports_exact(self) -> bool:
+        # An exact result carries no classical register.  Derived, not
+        # stored, so a value assigned at any time outlives the readout.
+        return self._supports_exact and self._measured_cbits is None
+
+    @supports_exact.setter
+    def supports_exact(self, value: bool) -> None:
+        self._supports_exact = bool(value)
 
     def _check_readout(self) -> None:
         if self.measured_qubits is not None and self.measured_cbits is not None:

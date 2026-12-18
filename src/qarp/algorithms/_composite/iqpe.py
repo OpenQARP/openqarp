@@ -48,14 +48,17 @@ class IQPE(CompositeAlgorithm):
     later bit, so the error is not bounded by that bit's weight; an odd
     ``n_shots`` avoids ties.  A seeded engine draws the same random stream in
     every round, so shot noise is correlated between rounds and a run with few
-    shots fails more often than with an unseeded engine.  The rounds are
+    shots fails at another rate than with independent rounds.  The rounds are
     compiled in ``run()``, which rebuilds the engine every round and so
     replaces anything built on it before.  At most 52 bits, the precision of a
     float64 phase; at the last few bits a phase within a few percent of a grid
-    cell from a midpoint can read as the farther neighbour.  Many bits need a
-    ``U`` on at most 12 qubits: a wider one repeats its power copy by copy,
-    unless ``U`` lies within its rounding of a permutation and is snapped to
-    it, so a phase within that rounding reads as 0.
+    cell from a midpoint can read as the farther neighbour, and the rounding of
+    a ``U`` of hundreds of gates or more can cost those bits.  Many bits need a
+    ``U`` on at most 12 qubits, and are cheap up to about 8: each round's
+    kernel squares the ``2**n × 2**n`` matrix once per bit of its power.  A
+    wider one repeats its power copy by copy, unless ``U`` lies within its
+    rounding of a permutation and is snapped to it, so a phase within that
+    rounding reads as 0.
     Results: ``round_distributions``, ``round_probabilities``.
 
     **Dynamic circuit** (``dynamic=True``).  One :class:`IQPEBlock`: the
@@ -98,7 +101,7 @@ class IQPE(CompositeAlgorithm):
         engine: Optional[Engine] = None,
     ) -> None:
         self.n_state_qubits = validate_iqpe_blocks(state, unitary)
-        self.n_bits = validate_n_bits(n_bits, dynamic=dynamic)
+        self._n_bits = validate_n_bits(n_bits, dynamic=dynamic)
         if primitive is None:
             primitive = Sampler()
         elif not isinstance(primitive, Sampler):
@@ -124,11 +127,28 @@ class IQPE(CompositeAlgorithm):
         """Whether this runs the dynamic circuit; fixed at construction."""
         return self._dynamic
 
+    @property
+    def n_bits(self) -> int:
+        """Number of phase bits; fixed at construction."""
+        return self._n_bits
+
+    def _clear(self) -> None:
+        self.bits = None
+        self.phase_bin = None
+        self.phase = None
+        self.round_distributions = None
+        self.round_probabilities = None
+        self.distribution = None
+        self.result_probability = None
+
     def build(self) -> Self:
         """Build the probe and the unitary once.  Classical loop: set the
         sampler to read the ancilla; the rounds are built in ``run()``, from
         earlier outcomes.  Dynamic: compile the one circuit, read from the
         classical register."""
+        # A build that raises leaves nothing to run and no earlier result.
+        self._built = False
+        self._clear()
         for role, block in (("state", self.state), ("unitary", self.unitary)):
             symbols = block.build().free_symbols()
             if symbols:
@@ -139,7 +159,6 @@ class IQPE(CompositeAlgorithm):
         sampler = cast(Sampler, self.primitive)
         if isinstance(sampler.n_shots, (int, np.integer)) and sampler.n_shots < 1:
             raise ValueError(f"IQPE needs at least one shot, got n_shots={sampler.n_shots}")
-        self._built = False
         if self._dynamic:
             sampler.measured_qubits = None
             sampler.measured_cbits = list(range(self.n_bits))
@@ -149,19 +168,13 @@ class IQPE(CompositeAlgorithm):
             sampler.measured_cbits = None
             sampler.measured_qubits = [0]
         self._built = True
-        self.bits = None
-        self.phase_bin = None
-        self.phase = None
-        self.round_distributions = None
-        self.round_probabilities = None
-        self.distribution = None
-        self.result_probability = None
         return self
 
     def run(self) -> float:
         """Run the rounds and return the phase estimate ``y / 2**n_bits``."""
         if not self._built:
             raise ValueError("IQPE not built. Call build() before run().")
+        self._clear()
         sampler = cast(Sampler, self.primitive)
         if self._dynamic:
             results = self.engine.run()

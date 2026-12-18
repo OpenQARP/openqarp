@@ -312,7 +312,7 @@ as ``state``.  Caller-owned blocks are deep-copied and never built or moved.
 ``power`` times, ``P(correction)`` (omitted when the correction is zero) and ``H`` on the ancilla, and, unless
 ``measure=False``, the ancilla readout into cbit 0.  For an eigenphase :math:`\phi` the ancilla reads 1 with probability
 :math:`\sin^2(\pi\,\mathrm{power}\,\phi + \mathrm{correction}/2)`.  The controlled power is declared as a repeat, so
-a :code:`QarpEngine` without a device runs it as one kernel when that is cheaper.
+a :code:`QarpEngine` without a device can run it as one kernel instead of ``power`` copies.
 
 ``IQPEBlock`` is the whole dynamic circuit for ``n_bits`` bits: the probe once, then per round ``H``, the controlled
 unitary ``2**(n_bits-1-r)`` times, a phase gate :math:`P(-\pi/2^{r-s})` conditioned on each earlier cbit ``s``,

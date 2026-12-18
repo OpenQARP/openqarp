@@ -282,13 +282,28 @@ def _check_capabilities(make_engine, n_shots: int, noiseless: bool, skipped: lis
         block.measure(0, 1)
         block.reset(0)
         block.measure(0, 0)
-        engine.build([Sampler(block, n_shots=n_shots, measured_cbits=[0, 1])])
-        try:
-            (dist,) = engine.run()
-        except ValueError as exc:
-            _fail(g, "cbit readout", f"{exc}; return results with n_cbits and cbit_history")
-        ok = dist.get((0, 1), 0.0) == 1.0 if noiseless else _mode(dist) == (0, 1)
-        _expect(ok, g, "cbit readout", f"|1⟩ in cbit 1 and |0⟩ in cbit 0 read {dict(dist)}")
+        sampler = Sampler(block, n_shots=n_shots, measured_cbits=[0, 1])
+        engine.build([sampler])
+        # run() and a sweep reach the results through different hooks.
+        for call, read in (
+            ("run", lambda: engine.run()[0]),
+            ("batch_run", lambda: engine.batch_run([sampler], [{}])[0][0]),
+        ):
+            try:
+                dist = read()
+            except ValueError as exc:
+                _fail(
+                    g,
+                    "cbit readout",
+                    f"{call}: {exc}; return results with n_cbits and cbit_history",
+                )
+            ok = dist.get((0, 1), 0.0) == 1.0 if noiseless else _mode(dist) == (0, 1)
+            _expect(
+                ok,
+                g,
+                "cbit readout",
+                f"{call}: |1⟩ in cbit 1 and |0⟩ in cbit 0 read {dict(dist)}",
+            )
     else:
         skipped.append(f"{g}: cbit readout")
 

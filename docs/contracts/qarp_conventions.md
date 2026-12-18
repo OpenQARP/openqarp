@@ -771,13 +771,22 @@ How circuits run.
   state with amplitude 1, both within `1e-10` (phase included, EQ-2) — a span closer than
   that to a permutation runs as the exact permutation; a `Dense` kernel; its children, where
   a run of the same single-controlled `C-U` becomes one `ControlledPowers` kernel; else
-  `Gates`.  A repeat lowered to one table must hold within `1e-10 / count`, but never below
-  its span's rounding, one machine epsilon per gate and at least 16 (3.6e-15), where refusing
-  would leave a walk per copy, nor above `1e-10`; its snapped error stays within the larger
-  of `1e-10` and `count` times that floor.  A repeat walked copy by copy snaps each copy at
-  `1e-10`.  A ladder's `U` must hold within `1e-10 / count` for its largest power, with no
-  floor, else it runs as `ControlledPowers`, whose powers stay unitary within 2^8 machine
-  epsilons at any exponent.
+  `Gates`.  A span applied `count` times, as a repeat lowered to one table or as a copy of
+  a repeat that was not, must hold within `1e-10 / count`, but never below its own rounding,
+  which a permutation built from rounded gates shows too (one machine epsilon per gate,
+  times the gate's largest angle above 1 rad, at least 16 epsilons, 3.6e-15), nor above
+  `1e-10`.  A repeat refused as one table is walked copy by copy under the same bound.  A
+  ladder's `U` must hold within `1e-10 / count` for its largest power, with no floor, else
+  it runs as `ControlledPowers`, or copy by copy where that kernel would not pay.  When a
+  gate's qubits are classified, a matrix entry coupling two basis states reads as zero at
+  `1e-14` or below, and at the tolerance divided by the span's gate count or below, so the
+  couplings left out stay within the tolerance.  The `count` is read from a declared
+  `Repeat`: equal children wired one by one, and a declared repeat under a dagger, are
+  planned child by child, each at `1e-10`.  `ControlledPowers` keeps a power's departure
+  from unitarity from growing with the exponent: it stays of the order of 2^8 times that of
+  `U` itself.  The bounds cost speed for a `U` built from rounded gates that sits further
+  from its permutation than they allow: a QPE ladder over Clifford+T Toffolis runs as
+  `ControlledPowers` from 15 to 18 ancillas on, depending on `U`.
   A daggered node is walked as its children in reverse with each span daggered: a declared
   `classical_action` and a lifted controlled inner give their inverse tables, a ladder's `U`
   is the daggered inner stream, and a `structure()` declaration is not read under a dagger.

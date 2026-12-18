@@ -158,6 +158,29 @@ class _ReversedCbits(MinimalEngine):
         )
 
 
+class _SweepDropsCbits(MinimalEngine):
+    """Keeps the register in ``run()`` and loses it in a sweep."""
+
+    supports_cbit_readout = True
+
+    def __init__(self, seed=None, n_shots=10_000):
+        super().__init__(seed=seed, n_shots=n_shots)
+        self._sweeping = False
+
+    def _simulate(self, commands, n_qubits, n_shots, seed):
+        r = super()._simulate(commands, n_qubits, n_shots, seed)
+        if not self._sweeping or n_shots is EXACT:
+            return r
+        return qx.SamplingResult(r.counts, r.n_shots, r.n_qubits)
+
+    def _sweep(self, primitives, compiled_per_prim, param_sets, shots_override):
+        self._sweeping = True
+        try:
+            return super()._sweep(primitives, compiled_per_prim, param_sets, shots_override)
+        finally:
+            self._sweeping = False
+
+
 class _ReversedStatevector:
     def __init__(self):
         self._sim = qx.QarpSimulator()
@@ -260,7 +283,7 @@ def test_fails_on_broken_engine(engine_cls, group):
     assert f"conventions §20: {_CLAUSES[group]}" in message
 
 
-@pytest.mark.parametrize("engine_cls", [_DropsCbits, _ReversedCbits])
+@pytest.mark.parametrize("engine_cls", [_DropsCbits, _ReversedCbits, _SweepDropsCbits])
 def test_a_wrong_register_fails_the_cbit_readout(engine_cls):
     with pytest.raises(AssertionError, match=r"\[capabilities: cbit readout\]"):
         check_engine(engine_cls)

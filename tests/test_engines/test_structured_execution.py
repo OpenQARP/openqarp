@@ -3,6 +3,7 @@
 Oracles: ``unitary_matrix()`` (the §14 oracle path, never planned) and the
 analytic images of basis states under permutation blocks."""
 
+import math
 from collections import Counter
 
 import numpy as np
@@ -1406,3 +1407,151 @@ def test_the_rounding_floor_never_exceeds_the_permutation_tolerance():
         tiny.p(0, 1.05e-10 / 500_000)
     plan = _program.plan_structure(_Repeated(tiny.build(), 1), 1)
     assert plan is None or "permutation" not in plan.kinds()
+
+
+def _draper_adder(n: int, a: int) -> SimpleBlock:
+    """``|x⟩ → |x + a mod 2**n⟩`` in the Fourier basis, the angles not reduced."""
+    ladder: list[tuple[int, int | None, float]] = []
+    for j in reversed(range(n)):
+        ladder.append((j, None, 0.0))
+        ladder.extend((k, j, math.pi / 2 ** (j - k)) for k in range(j))
+    block = SimpleBlock(n, name="Adder")
+    for q, target, angle in ladder:
+        block.h(q) if target is None else block.cp(q, target, angle)
+    for k in range(n):
+        block.p(k, 2 * math.pi * a / 2 ** (k + 1))
+    for q, target, angle in reversed(ladder):
+        block.h(q) if target is None else block.cp(q, target, -angle)
+    return block.build()
+
+
+def test_a_permutation_rounded_through_large_angles_stays_one_table():
+    """An unreduced Draper adder holds angles up to 2π·206/2: their rounding,
+    6e-14, is above one epsilon per gate.  Repeated 2**30 + 1 times it still
+    plans as one table, |0> to |206·(2**30 + 1) mod 256> = |206>.  The
+    register is wider than the adder so that deriving its table fits the
+    planner's work limit."""
+    plan = _program.plan_structure(_Repeated(_draper_adder(8, 206), 2**30 + 1), 14)
+    assert plan is not None and plan.kinds() == ["permutation"]
+    out = qx.QarpSimulator().program_statevector(plan.program(), 14)
+    expected = np.zeros(2**14)
+    expected[206] = 1.0
+    np.testing.assert_allclose(np.abs(np.asarray(out)) ** 2, expected, atol=1e-12)
+
+
+def test_a_repeat_count_beyond_float_range_plans():
+    hzh = SimpleBlock(1, name="HZH")
+    hzh.h(0)
+    hzh.z(0)
+    hzh.h(0)
+    plan = _program.plan_structure(_Repeated(hzh.build(), 2**1100 + 1), 1)
+    assert plan is not None and plan.kinds() == ["permutation"]
+    out = qx.QarpSimulator().program_statevector(plan.program(), 1)
+    np.testing.assert_allclose(np.abs(np.asarray(out)) ** 2, [0.0, 1.0], atol=1e-12)
+
+
+@pytest.mark.parametrize("n_controls", [0, 2])
+def test_a_refused_repeat_is_not_snapped_copy_by_copy(n_controls):
+    """Three ``Rx(3.2e-11)`` are within 1e-10 of the identity and above their
+    rounding, so 2**15 repeats are refused as one table.  The copies must then
+    run as gates: snapped one by one they would leave the target in |0>, where
+    together they give P(1) = sin²(2**15 · 9.6e-11 / 2).  Two controls keep
+    the controlled case off the ladder, which has its own rule."""
+    n, count, angle = 12, 2**15, 3.2e-11
+    step = SimpleBlock(n - n_controls, name="Tiny")
+    for _ in range(3):
+        step.rx(0, angle)
+    step.build()
+    kid: AnyBlock = step
+    if n_controls:
+        kid = ControlledBlock(step, num_controls=n_controls, name="C-Tiny")
+        kid.build()
+    prep = SimpleBlock(n, name="prep")
+    for q in range(n_controls):
+        prep.x(q)
+    for q in range(n_controls + 1, n - 1):
+        prep.cx(q, q + 1)
+    circuit = CompositeBlock([prep.build(), _Repeated(kid, count).build()], n_qubits=n).build()
+    sampler = Sampler(ket=circuit, n_shots=qarp.EXACT, measured_qubits=[n_controls])
+    engine = QarpEngine()
+    engine.build([sampler])
+    p1 = engine.run()[0].get((1,), 0.0)
+    assert p1 == pytest.approx(math.sin(count * 3 * angle / 2) ** 2, rel=1e-6, abs=0.0)
+    # One gates kernel spans every copy.
+    plan = _program.plan(circuit, n)
+    assert plan is not None and plan.kinds() == ["permutation", "gates"]
+    gates = plan.kernels[-1]
+    assert gates.end - gates.start == count * len(list(kid.flatten()))
+    assert gates.end == len(plan.commands)
+
+
+def test_one_table_serves_every_power_of_a_classical_block(monkeypatch):
+    """A classical span is derived on integers, whatever the tolerance: its
+    table is derived once for all the counts it is repeated by."""
+    step = SimpleBlock(3, name="step")
+    step.ccx(0, 1, 2)
+    step.x(0)
+    step.cx(0, 1)
+    step.build()
+    calls = []
+    derive = qx._permutation_table
+
+    class _Counting:
+        def __getattr__(self, name):
+            return getattr(qx, name)
+
+        def _permutation_table(self, *args):
+            calls.append(args)
+            return derive(*args)
+
+    monkeypatch.setattr(_program, "qx", _Counting())
+    for count in (3, 2**10 + 1, 2**40 + 1):
+        plan = _program.plan_structure(_Repeated(step, count), 3)
+        assert plan is not None and plan.kinds() == ["permutation"]
+    planner = _program._Planner([], 3, 1)
+    span = list(step.flatten())
+    for count in (1, 3, 2**10 + 1, 2**40 + 1):
+        assert planner._table(span, [0, 1, 2], count) is not None
+    assert len(calls) == 3 + 1
+
+
+def test_one_table_serves_every_power_of_a_rounded_permutation(monkeypatch):
+    """H·Z·H is tried at its rounding floor first, the tightest tolerance a
+    repeat asks for: the table found there serves every count."""
+    hzh = [qx.Command(qx.GateType.H, 0), qx.Command(qx.GateType.Z, 0), qx.Command(qx.GateType.H, 0)]
+    calls = []
+    derive = _program._Planner._derive
+
+    def spy(self, span, touched, tolerance):
+        calls.append(tolerance)
+        return derive(self, span, touched, tolerance)
+
+    monkeypatch.setattr(_program._Planner, "_derive", spy)
+    planner = _program._Planner([], 1, 1)
+    for count in (3, 2**10 + 1, 2**40 + 1):
+        assert planner._table(hzh, [0], count) is not None
+    assert calls == [16 * np.finfo(np.float64).eps]
+
+
+def test_a_refusal_at_a_tight_tolerance_leaves_the_loose_one_open():
+    """Three ``P(1e-12)`` are refused for 2**20 applications and are a
+    permutation, the identity, for one."""
+    tiny = [qx.Command(qx.GateType.P, 0, qx.Param(1e-12))] * 3
+    planner = _program._Planner([], 1, 1)
+    assert planner._table(tiny, [0], 2**20) is None
+    found = planner._table(tiny, [0])
+    assert found is not None and list(found.table) == [0, 1]
+    assert planner._table(tiny, [0], 2**20) is None
+
+
+def test_a_ladder_is_held_to_its_largest_power():
+    """``P(1e-12)`` is within 1e-10 of the identity for the first ancilla's
+    one application and not for the last one's 512: the ladder must run as
+    controlled powers, which keep the phase 512 · 1e-12 on the last ancilla."""
+    u = SimpleBlock(1, name="U")
+    u.p(0, 1e-12)
+    block = QPEBlock(ComputationalBasisStateBlock([1]), u.build(), 10, 1, measure=False)
+    plan = _program.plan_structure(block, 11)
+    assert plan is not None and plan.kinds() == ["gates", "controlled_powers", "gates"]
+    (ladder,) = [k for k in plan.kernels if isinstance(k, _program.ControlledPowers)]
+    assert sorted(ladder.exponents) == [2**j for j in range(10)]

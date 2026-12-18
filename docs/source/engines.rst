@@ -259,9 +259,10 @@ what the example notebook uses:
 
 What a remote device cannot do is refused with :class:`~qarp.errors.CapabilityError`
 before any job is submitted: ``StateVector`` and every other amplitude consumer,
-``n_shots=qarp.EXACT``, ``initial_state=``, mid-circuit measurement, reset and
-classical control, two qubits measured into the same classical bit, and the
-adjoint gradient.  A job the service fails or cancels raises
+``n_shots=qarp.EXACT``, ``initial_state=``, a ``Sampler`` reading the classical
+register (``measured_cbits``, as the dynamic mode of ``IQPE`` does), mid-circuit
+measurement, reset and classical control, two qubits measured into the same
+classical bit, and the adjoint gradient.  A job the service fails or cancels raises
 :class:`~qarp.errors.RemoteJobError`, carrying ``job_id``, ``status`` and the
 service message.  Any error raised while a call's jobs are submitted or awaited,
 a timeout or an interrupt included, cancels every outstanding job of that call
@@ -282,5 +283,5 @@ submitted.  Three limits are not checked up front: the engine assumes the
 ``x, sx, rz, cx`` basis, so a device publishing another one fails the job at
 the gateway; the service does not yet publish a device's shot limit, so an
 ``n_shots`` above it is queued and may fail at runtime; and a counts payload
-carries no per-shot register, so primitives that read ``cbit_history``,
-circuit cutting among them, fail at ``run``.
+carries no per-shot register, so circuit cutting, which reads
+``cbit_history`` itself, fails at ``run``.

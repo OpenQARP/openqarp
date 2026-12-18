@@ -33,6 +33,13 @@ def _tvd(dist, expected: dict) -> float:
     return 0.5 * sum(abs(dist.get(k, 0.0) - expected.get(k, 0.0)) for k in keys)
 
 
+def _sample_with(cls, block, cbits, n_shots=200, seed=3):
+    sampler = cls(ket=block, n_shots=n_shots, measured_cbits=cbits)
+    engine = QarpEngine(seed=seed)
+    engine.build([sampler])
+    return engine.run()[0]
+
+
 def _sample(block, cbits, n_shots=200, seed=3, engine=None):
     sampler = Sampler(ket=block, n_shots=n_shots, measured_cbits=cbits)
     engine = engine or QarpEngine(seed=seed)
@@ -195,6 +202,62 @@ def test_clearing_measured_cbits_restores_exact_mode():
     eng = QarpEngine()
     eng.build([sampler])
     assert dict(eng.run()[0]) == {(1, 1, 0): 1.0}
+
+
+def test_a_subclass_without_exact_mode_keeps_it_through_the_readout_field():
+    class _NoExact(Sampler):
+        supports_exact = False
+
+    sampler = _NoExact(ket=_register_110(), n_shots=10, measured_cbits=[0])
+    sampler.measured_cbits = None
+    assert sampler.supports_exact is False
+
+
+def test_a_subclass_declaring_exact_mode_as_a_property_constructs():
+    class _NoExact(Sampler):
+        @property  # type: ignore[misc]
+        def supports_exact(self):
+            return False
+
+    sampler = _NoExact(ket=_register_110(), n_shots=qarp.EXACT)
+    with pytest.raises(CapabilityError, match="no exact readout"):
+        QarpEngine().build([sampler])
+
+
+def test_exact_mode_set_before_construction_is_kept():
+    class _NoExact(Sampler):
+        def __init__(self, *args, **kwargs):
+            self.supports_exact = False
+            super().__init__(*args, **kwargs)
+
+    sampler = _NoExact(ket=_register_110(), n_shots=qarp.EXACT)
+    with pytest.raises(CapabilityError, match="no exact readout"):
+        QarpEngine().build([sampler])
+
+
+def test_exact_mode_set_while_reading_cbits_is_kept_when_they_are_cleared():
+    sampler = Sampler(ket=_register_110(), n_shots=qarp.EXACT, measured_cbits=[0])
+    sampler.supports_exact = False
+    sampler.measured_cbits = None
+    with pytest.raises(CapabilityError, match="no exact readout"):
+        QarpEngine().build([sampler])
+
+
+def test_reading_cbits_has_no_exact_mode_whatever_is_set():
+    sampler = Sampler(ket=_register_110(), n_shots=qarp.EXACT, measured_cbits=[0])
+    sampler.supports_exact = True
+    assert sampler.supports_exact is False
+    with pytest.raises(CapabilityError, match="no exact readout"):
+        QarpEngine().build([sampler])
+
+
+def test_a_subclass_property_does_not_block_the_cbit_readout():
+    class _OwnExact(Sampler):
+        @property  # type: ignore[misc]
+        def supports_exact(self):
+            return True
+
+    assert dict(_sample_with(_OwnExact, _register_110(), [0])) == {(1,): 1.0}
 
 
 def test_unrecorded_cbit_rejected():

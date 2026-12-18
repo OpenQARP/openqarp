@@ -130,6 +130,12 @@ def test_non_angle_correction_rejected(correction):
         IQPERoundBlock(ComputationalBasisStateBlock([1]), _phase_u(0.25), 1, correction)
 
 
+@pytest.mark.parametrize("correction", [float("nan"), float("inf"), -float("inf")])
+def test_round_rejects_a_non_finite_correction(correction):
+    with pytest.raises(ValueError, match="finite"):
+        IQPERoundBlock(ComputationalBasisStateBlock([1]), _phase_u(0.25), 1, correction)
+
+
 @pytest.mark.parametrize("power, error", [(0, ValueError), (-2, ValueError), (True, TypeError)])
 def test_power_must_be_a_positive_integer(power, error):
     with pytest.raises(error, match="power"):

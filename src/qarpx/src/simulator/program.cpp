@@ -155,7 +155,8 @@ struct GateView {
     bool             classical = false;
 };
 
-// Numerical tolerance for "this matrix entry is zero" when classifying qubits.
+// Largest matrix entry read as zero when classifying which qubits a gate
+// couples; restricted_table lowers it for a tight tolerance.
 constexpr double kZero = 1e-14;
 
 bool is_classical_gate(GateType g) {
@@ -357,6 +358,10 @@ std::optional<std::vector<uint64_t>> restricted_table(
     const QarpSimulator sim;
     std::vector<GateView> gates;
     cd                    global_phase{1.0, 0.0};
+    // A coupling read as zero is never simulated, so it escapes the checks
+    // below: spread over the gates, the dropped entries stay within `tolerance`.
+    const double zero =
+        std::min(kZero, tolerance / static_cast<double>(std::max<std::size_t>(local.size(), 1)));
     for (const auto& c : local) {
         if (c.gate == GateType::Barrier || c.gate == GateType::Id) continue;
         if (c.gate == GateType::GPhase) {
@@ -374,7 +379,7 @@ std::optional<std::vector<uint64_t>> restricted_table(
                 bool couples = false;
                 for (Eigen::Index r = 0; !couples && r < g.unitary.rows(); ++r)
                     for (Eigen::Index col = 0; col < g.unitary.cols(); ++col)
-                        if ((((r ^ col) >> b) & 1) && std::abs(g.unitary(r, col)) > kZero) {
+                        if ((((r ^ col) >> b) & 1) && std::abs(g.unitary(r, col)) > zero) {
                             couples = true;
                             break;
                         }
@@ -857,14 +862,16 @@ void apply_controlled_powers(const ControlledPowersKernel& k, std::vector<cd>& s
     std::vector<Eigen::MatrixXcd> squares;
     squares.reserve(static_cast<std::size_t>(n_squares));
     if (n_squares > 0) squares.push_back(k.matrix);
-    const Eigen::Index     dm    = static_cast<Eigen::Index>(d);
-    const Eigen::MatrixXcd three = 3.0 * Eigen::MatrixXcd::Identity(dm, dm);
     for (int b = 1; b < n_squares; ++b) {
         Eigen::MatrixXcd sq = squares.back() * squares.back();
         // Squaring doubles the departure from unitarity; a Newton-Schulz
-        // polar step, X(3I - X^H X)/2, every 8 squarings keeps it below
-        // 2^8 rounding units.
-        if (b % 8 == 0) sq = 0.5 * sq * (three - sq.adjoint() * sq);
+        // polar step, X(3I - X^H X)/2, every 8 squarings keeps a power's
+        // of the order of 2^8 times that of the matrix itself.
+        if (b % 8 == 0) {
+            Eigen::MatrixXcd g = -(sq.adjoint() * sq);
+            g.diagonal().array() += 3.0;
+            sq = 0.5 * sq * g;
+        }
         squares.push_back(std::move(sq));
     }
     std::unordered_map<uint64_t, Eigen::MatrixXcd> products;

@@ -1218,8 +1218,10 @@ QPE needs :math:`n + m`.
   :code:`run()` rebuilds the engine every round, so build any other algorithm sharing the engine after it.  Many bits
   stay cheap only where each controlled power runs as one kernel: a :code:`QarpEngine` without a device, with
   :code:`structured` on, a bound unitary on at most 12 qubits (see *Structured execution* on the configuration page).
-  Elsewhere the power is built gate by gate, and the cost doubles with every bit; a wider unitary within its rounding
-  of a permutation is snapped to it instead, so a phase within that rounding reads as 0.
+  Each round's kernel squares the unitary's :math:`2^n \times 2^n` matrix once per bit of its power, about
+  :math:`m^2/2` squarings in a run, each costing :math:`8^n`: negligible up to about 8 qubits, seconds to tens of
+  seconds at 10 to 12, where a run of a dozen bits is faster with :code:`structured=False`.  Elsewhere the power is built gate by gate, and the cost doubles with every bit; a wider
+  unitary within its rounding of a permutation is snapped to it instead, so a phase within that rounding reads as 0.
 - **Dynamic circuit** (:code:`dynamic=True`).  One :code:`IQPEBlock`: the ancilla is measured into a cbit, reset and
   reused, and each correction is a phase gate conditioned on an earlier cbit.  Every shot is a complete run, and the
   shot distribution over labels is that of textbook QPE (the semiclassical inverse QFT of Griffiths and Niu, Phys. Rev.

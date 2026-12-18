@@ -280,6 +280,30 @@ def test_engine_without_cbit_readout_rejects_measured_cbits():
         _StubEngine().build([sampler])
 
 
+class _WithoutCbitField:
+    """A ``Runnable`` written before ``measured_cbits`` joined the protocol."""
+
+    def __init__(self, inner):
+        object.__setattr__(self, "_inner", inner)
+
+    def __getattr__(self, name):
+        if name == "measured_cbits":
+            raise AttributeError(name)
+        return getattr(self._inner, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._inner, name, value)
+
+
+def test_a_runnable_without_the_cbit_field_builds_and_runs():
+    b = SimpleBlock(1)
+    b.x(0)
+    b.build()
+    eng = QarpEngine(seed=1)
+    eng.build([_WithoutCbitField(Sampler(ket=b, n_shots=10))])
+    assert dict(eng.run()[0]) == {(1,): 1.0}
+
+
 @pytest.mark.skipif(
     not (getattr(qx, "CudaqSimulator", None) and qx.CudaqSimulator.available()),
     reason="qarpx built without CUDA-Q support (QARP_WITH_CUDAQ=OFF)",

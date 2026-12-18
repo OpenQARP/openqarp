@@ -48,6 +48,8 @@
   `tests/test_testing/test_engine_checks.py`,
   `tests/test_engines/test_extension_contract.py`,
   `docs/source/extensions.rst`
+- Added in the second review (declared in the Deviations log):
+  `docs/source/engines.rst`, `docs/contributions/to_do.md`
 - Untouched: `docs/api/*.rst` are `automodule` pages and need no edit.
 
 ---
@@ -574,8 +576,51 @@ Settled in review (numerics and architecture peer reviews of this plan):
   its rounding, so a phase within that rounding reads as 0.
 - Merge with the extension contract: `supports_cbit_readout` joins the §20
   capabilities (hook table, capability list, `Engine` docstring, the
-  *Extensions* page and the pinned defaults), `check_engine` reads a cbit
+  *Extensions* page and the pinned defaults), `check_engine` reads two cbits
   back on an engine that declares it, and the rejection message names the
   attribute as the `initial_state` one does.
 - Merge with `OqtopusEngine` (#60): both branches had set the ABI to 19, so
   it is 20.
+- Second review: the planner read a matrix entry of `1e-14` or less as "does
+  not couple", whatever the tolerance, so `Rx(θ)` below `2e-14` rad was left
+  out of every power and a phase of `2^-52` read 0.  The cutoff is now the
+  smaller of `1e-14` and the tolerance divided by the span's gate count
+  (`program.cpp`; no binding changes, so no ABI bump).
+- Second review: a repeat refused as one table was built and walked copy by
+  copy, and each copy was then snapped at `1e-10`, so the refusal cost time
+  and bought no accuracy.  The copies are now walked under the repeat's own
+  bound: the first copy is planned once and its kernels stand for every
+  copy.  The rounding floor counts a gate's angle above 1 rad, so a Draper
+  adder with unreduced angles keeps its table; one span's table is derived
+  once for all the counts it serves (a classical span never reads the
+  tolerance); a count beyond float range plans.  §14 states the rule as it
+  now is, names what it costs a QPE ladder over rounded gates, and says
+  where no count is read: equal children wired one by one, and a declared
+  repeat under a dagger, are still planned child by child at `1e-10`.
+- Second review: the unitarity bound of the controlled-powers kernel is
+  relative, of the order of 2^8 times the departure of `U` itself, not 2^8
+  machine epsilons (§14, `CHANGELOG.md`, the kernel's comment).  The polar step forms
+  `3I - X^H X` in place, so a kernel that never takes it allocates no
+  identity.
+- Second review: `Sampler` wrote `supports_exact` on every construction,
+  which raised for a subclass declaring it as a property and overwrote one
+  set before `super().__init__()`.  `Sampler.supports_exact` is now a
+  property, the assigned value and no cbit readout, and the `measured_cbits`
+  setter writes nothing: a value assigned at any time, or declared by a
+  subclass as an attribute or a property, stands.
+- Second review: `IQPE.n_bits` is read-only, like `dynamic`; `build()` and
+  `run()` clear the previous result first, so one that raises leaves none;
+  `IQPERoundBlock` refuses a non-finite `correction`.
+- Second review: `check_engine` reads the cbits through `batch_run` as well
+  as `run`, which reach the results through different hooks.
+- Second review, statements corrected: the classical loop is cheap up to
+  about 8 qubits and possible up to 12 (each round's kernel squares a
+  `2^n × 2^n` matrix once per bit of its power); a seeded engine changes the failure rate of a run with
+  few shots, in either direction; the rounding of a long `U` can cost the
+  last bits; `IQPERoundBlock` can run as one kernel, not "when that is
+  cheaper"; a ladder whose kernel would not pay runs copy by copy (§14);
+  `docs/source/engines.rst` lists the cbit readout among what
+  `OqtopusEngine` refuses at build (outside the Scope, now added to it);
+  the dynamic limit is about 3 GB, not over; `docs/contributions/to_do.md`
+  names the ABI counter as 20; `CHANGELOG.md` names the new `Runnable`
+  member.

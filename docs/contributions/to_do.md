@@ -126,7 +126,7 @@ a `0.x` minor with whatever else breaks then.
   `.github/PULL_REQUEST_TEMPLATE.md`, struck through for a PR with no
   user-visible change.
 - **Plan text on the plan-only branch.**  `pauli_engine_plan.md` names an
-  ABI bump 8 → 9; the counter is 19.  It names paths under `qarp/` and
+  ABI bump 8 → 9; the counter is 20.  It names paths under `qarp/` and
   `cpp/libqarpx/`; the trees are `src/qarp/` and `src/qarpx/`.  Fix when
   the branch rebases.
 - **Installation docs traps, from a clean-clone walk-through.**  "Checking it

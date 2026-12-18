@@ -82,6 +82,9 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 - The `qarpx` ABI is 20.  An editable checkout reinstalls after pulling,
   or `import qarp` refuses the old build.
+- `qarp.engines.Runnable` gains the member `measured_cbits`.  Engines read it
+  with `getattr`, so a class written without it still builds and runs; a
+  static check against the protocol asks for the attribute.
 - Structured execution plans the children of a span wider than 10 qubits
   before deriving the span's own permutation table, and keeps them when they
   plan to permutations and classical gates.  Classical gates between
@@ -118,16 +121,23 @@ All notable changes to OpenQARP are recorded here. The format follows
   `U^(2^b)` by repeated squaring, which doubles the departure from unitarity
   at each step: probabilities summed to 1.00002 at exponent 2^40, 1.02 at
   2^50 and grew without bound beyond.  Every eighth square is now projected
-  back onto the unitaries, so powers stay unitary within 2^8 machine
-  epsilons at any exponent.
+  back onto the unitaries, so a power's departure from unitarity no longer
+  grows with the exponent: it stays of the order of 2^8 times that of `U`
+  itself.
 - A block within `1e-10` of a permutation ran as that permutation even when
   repeated: a near-identity `U` raised to a large power lost a phase that
-  the power makes large.  A controlled `U` repeated as a ladder must now
-  hold within `1e-10` divided by its largest power to run as a permutation,
-  else it runs as a controlled-powers kernel; a repeat lowered to one table
-  must hold within `1e-10` divided by the count, but not below its own
-  rounding (one machine epsilon per gate, at least 16), since refusing
-  would walk every copy, and never above `1e-10`.
+  the power makes large.  A span applied `count` times must now hold within
+  `1e-10` divided by the count to run as a permutation, but not below its
+  own rounding (one machine epsilon per gate, times the gate's angle above
+  1 rad, at least 16), nor above `1e-10`; a repeat that does not is walked
+  copy by copy under the same bound.  A controlled `U` repeated as a ladder
+  must hold within `1e-10` divided by its largest power, with no floor,
+  else it runs as a controlled-powers kernel.  A coupling of `1e-14` or
+  less no longer escapes these bounds: `Rx(θ)` below `2e-14` rad kept its
+  angle out of every power.  The count is that of a declared `Repeat`, not
+  under a dagger.  QPE over a `U` built from rounded gates, such as
+  Clifford+T Toffolis, is slower for it from 15 to 18 ancillas on, where its
+  ladder no longer runs as a permutation.
 - Circuit plots of hybrid programs.  `plot()` raised `ValueError` for a block
   with a gate or a reset after a measurement, or with a qubit measured
   twice, and drew every measurement in the last column.  Measurements are

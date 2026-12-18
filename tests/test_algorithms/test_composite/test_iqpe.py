@@ -162,12 +162,56 @@ def test_build_clears_the_previous_result():
     assert (iqpe.bits, iqpe.phase, iqpe.round_probabilities) == (None, None, None)
 
 
-def test_free_symbols_rejected_at_build():
-    u = SimpleBlock(1, name="U")
-    u.p(0, Symbol("theta"))
-    iqpe = IQPE(ComputationalBasisStateBlock([1]), u, M)
+@pytest.mark.parametrize("role", ["state", "unitary"])
+def test_free_symbols_rejected_at_build(role):
+    free = SimpleBlock(1, name="free")
+    free.p(0, Symbol("theta"))
+    state, unitary = (
+        (free, _phase_u(0.25)) if role == "state" else (ComputationalBasisStateBlock([1]), free)
+    )
+    iqpe = IQPE(state, unitary, M)
+    with pytest.raises(ValueError, match=f"bound {role}"):
+        iqpe.build()
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_a_failed_build_leaves_nothing_to_run(dynamic):
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(0.25), 50, dynamic=dynamic)
+    iqpe.run()
+    free = SimpleBlock(1, name="free")
+    free.p(0, Symbol("theta"))
+    iqpe.unitary = free
     with pytest.raises(ValueError, match="free symbols"):
         iqpe.build()
+    assert (iqpe.bits, iqpe.phase, iqpe.phase_bin) == (None, None, None)
+    with pytest.raises(ValueError, match="not built"):
+        iqpe.run()
+
+
+def test_a_failed_run_leaves_no_earlier_result():
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(0.25), 50)
+    iqpe.run()
+    iqpe.primitive.n_shots = 0
+    with pytest.raises(ValueError, match="drew no shots"):
+        iqpe.run()
+    assert (iqpe.bits, iqpe.phase, iqpe.round_probabilities) == (None, None, None)
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_caller_blocks_are_copied_at_construction(dynamic):
+    """The algorithm builds its own copies: the caller's blocks stay unbuilt,
+    and a gate added to them afterwards does not reach the run."""
+    state = SimpleBlock(1, name="one")
+    state.x(0)
+    unitary = SimpleBlock(1, name="U")
+    unitary.p(0, 2 * pi * 0.25)
+    iqpe = IQPE(
+        state, unitary, M, dynamic=dynamic, primitive=Sampler(n_shots=50), engine=QarpEngine(seed=2)
+    )
+    state.x(0)
+    unitary.p(0, 2 * pi * 0.25)
+    assert iqpe.build().run() == 0.25
+    assert not state.is_built and not unitary.is_built
 
 
 def test_non_sampler_primitive_rejected():
@@ -277,6 +321,34 @@ def test_dynamic_mixed_probe_reads_each_eigenphase_with_its_weight():
     assert _tvd(iqpe.distribution, expected) <= _tvd_bound(2**M, n_shots)
 
 
+def test_dynamic_result_probability_is_the_modal_fejer_weight():
+    n_shots = 4000
+    iqpe = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(0.3), n_shots, dynamic=True)
+    iqpe.run()
+    p = _fejer([(0.3, 1.0)])[tuple(_label_bits(5, M))]
+    assert p == pytest.approx(0.8756, abs=1e-4)
+    assert abs(iqpe.result_probability - p) <= 5 * sqrt(p * (1 - p) / n_shots)
+
+
+def test_dynamic_tie_reads_the_smaller_label():
+    """An equal mixture of 3/16 and 11/16 at two shots: the first seed whose
+    shots split one each is a tie between labels 3 and 11."""
+    probe = SimpleBlock(1, name="probe")
+    probe.h(0)
+    for seed in range(64):
+        iqpe = _iqpe(probe, _two_phase_u(3 / 16, 11 / 16), 2, seed=seed, dynamic=True)
+        iqpe.run()
+        if len(iqpe.distribution) == 2:
+            break
+    else:
+        pytest.fail("no seed split the two shots")
+    assert dict(iqpe.distribution) == {
+        tuple(_label_bits(3, M)): 0.5,
+        tuple(_label_bits(11, M)): 0.5,
+    }
+    assert (iqpe.phase_bin, iqpe.result_probability) == (3, 0.5)
+
+
 @pytest.mark.parametrize("phi", [3 / 16, 13 / 16])
 def test_modes_agree_on_dyadic_phases(phi):
     loop = _iqpe(ComputationalBasisStateBlock([1]), _phase_u(phi), 100)
@@ -342,6 +414,35 @@ def test_loop_reads_a_dyadic_phase_at_the_bit_limit(phi):
     assert iqpe.run() == phi
 
 
+def _plus() -> SimpleBlock:
+    plus = SimpleBlock(1, name="plus")
+    plus.h(0)
+    return plus.build()
+
+
+@pytest.mark.parametrize("label", [1, 2, 4, 8])
+def test_loop_reads_a_near_identity_rotation_at_the_bit_limit(label):
+    """``Rx(-4πφ)`` has eigenphase ``φ`` on ``|+⟩``.  Its off-diagonal entry,
+    about ``2πφ``, is below 1e-14 for the three smallest labels: a planner
+    that counted it as zero would snap ``U`` to the identity and read 0."""
+    phi = label * 2.0**-52
+    u = SimpleBlock(1, name="U")
+    u.rx(0, -4 * pi * phi)
+    iqpe = _iqpe(_plus(), u.build(), qarp.EXACT, n_bits=52)
+    assert iqpe.run() == phi
+
+
+def test_loop_reads_a_phase_spread_over_many_small_rotations():
+    """1000 ``Rx`` of 1.4e-14 rad: each alone is below 1e-14, together they
+    carry the label 5 at 42 bits."""
+    phi = 5 * 2.0**-42
+    u = SimpleBlock(1, name="U")
+    for _ in range(1000):
+        u.rx(0, -4 * pi * phi / 1000)
+    iqpe = _iqpe(_plus(), u.build(), qarp.EXACT, n_bits=42)
+    assert iqpe.run() == phi
+
+
 @pytest.mark.parametrize("n_bits", [12, 20])
 def test_loop_reads_a_non_dyadic_phase_through_large_powers(n_bits):
     """Rounds with power 2**8 and above run on polar-corrected squares, whose
@@ -375,6 +476,14 @@ def test_dynamic_is_fixed_at_construction(dynamic):
     assert iqpe.dynamic is dynamic
     with pytest.raises(AttributeError):
         iqpe.dynamic = not dynamic  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+def test_n_bits_is_fixed_at_construction(dynamic):
+    iqpe = IQPE(ComputationalBasisStateBlock([1]), _phase_u(0.25), M, dynamic=dynamic)
+    assert iqpe.n_bits == M
+    with pytest.raises(AttributeError):
+        iqpe.n_bits = M - 1  # type: ignore[misc]
 
 
 def test_dynamic_run_after_a_foreign_build_raises():

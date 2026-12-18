@@ -228,6 +228,18 @@ TEST(ProgramKernels, PermutationTableHonoursItsTolerance) {
     EXPECT_EQ(*t, (std::vector<uint64_t>{1, 0}));
 }
 
+TEST(ProgramKernels, PermutationTableChecksSmallCouplingsAgainstItsTolerance) {
+    // Rx(1.9e-14) couples |0> and |1> by 9.5e-15: within the default tolerance
+    // of the identity, not within 1e-18, although the entry is below 1e-14.
+    const std::vector<Command> tiny = {Command(GateType::Rx, 0u, Param(1.9e-14))};
+    EXPECT_TRUE(permutation_table(tiny, {0}, 1, 64).has_value());
+    EXPECT_FALSE(permutation_table(tiny, {0}, 1, 64, 1e-18).has_value());
+    // 1000 of them leave the identity by 9.5e-12 in all: no table at 1e-12.
+    const std::vector<Command> many(1000, tiny[0]);
+    EXPECT_TRUE(permutation_table(many, {0}, 1, 64).has_value());
+    EXPECT_FALSE(permutation_table(many, {0}, 1, 64, 1e-12).has_value());
+}
+
 TEST(ProgramKernels, InvalidKernelsAreRejectedOnInsertion) {
     Program p;
     EXPECT_THROW(p.add_permutation({0, 1}, {0, 0, 1, 2}), std::invalid_argument);
