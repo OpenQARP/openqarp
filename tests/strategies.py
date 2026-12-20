@@ -254,6 +254,8 @@ EXCLUDED = {
     "SyProjectorBlock": "fixed quantum-number LCU projector; no free symbols",
     "SpinSquaredProjectorBlock": "fixed quantum-number LCU projector; no free symbols",
     "QPEBlock": "needs unitary input; structural",
+    "IQPERoundBlock": "needs unitary input; structural",
+    "IQPEBlock": "needs unitary input; dynamic circuit",
     "DOSQPEBlock": "needs unitary input; structural",
     "QSPBlock": "concrete phase angles input",
     "QSVTBlock": "concrete phase angles input",

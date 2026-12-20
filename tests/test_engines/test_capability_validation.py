@@ -12,13 +12,14 @@ primitives are unaffected.
 import pytest
 
 import qarpx as qx
-from qarp import SamplingDistribution
-from qarp.algorithms import Sampler, StateVector, Target
+from qarp import Consumes, SamplingDistribution
+from qarp.algorithms import PauliShadow, Sampler, StateVector, Target
 from qarp.blocks import SimpleBlock
 from qarp.devices import Device, NoiseModel, get_nearest_neighbour_architecture
-from qarp.engines import QarpEngine
+from qarp.engines import CudaqEngine, Engine, QarpEngine
 from qarp.errors import CapabilityError
 from qarp.operators import QubitOperator
+from tests.conftest import _StubEngine
 
 
 def _h():
@@ -266,3 +267,95 @@ def test_undecomposable_gate_set_rejects_with_capability_error():
     eng = QarpEngine(n_qubits=1, gate_set=qx.full_gateset_2q(), n_shots=50)
     with pytest.raises(CapabilityError, match="no decomposition"):
         eng.build([Sampler(ket=b, n_shots=50)])
+
+
+# ── classical-register readout ───────────────────────────────────────────
+
+
+def test_engine_without_cbit_readout_rejects_measured_cbits():
+    """``supports_cbit_readout`` is ``False`` on the base engine: a sampler
+    reading the classical register is rejected at ``build()`` (§14)."""
+    sampler = Sampler(ket=_mcm_ket(), n_shots=10, measured_cbits=[0])
+    with pytest.raises(CapabilityError, match="does not record it"):
+        _StubEngine().build([sampler])
+
+
+class _WithoutCbitField:
+    """A ``Runnable`` written before ``measured_cbits`` joined the protocol."""
+
+    def __init__(self, inner):
+        object.__setattr__(self, "_inner", inner)
+
+    def __getattr__(self, name):
+        if name == "measured_cbits":
+            raise AttributeError(name)
+        return getattr(self._inner, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._inner, name, value)
+
+
+def test_a_runnable_without_the_cbit_field_builds_and_runs():
+    b = SimpleBlock(1)
+    b.x(0)
+    b.build()
+    eng = QarpEngine(seed=1)
+    eng.build([_WithoutCbitField(Sampler(ket=b, n_shots=10))])
+    assert dict(eng.run()[0]) == {(1,): 1.0}
+
+
+@pytest.mark.skipif(
+    not (getattr(qx, "CudaqSimulator", None) and qx.CudaqSimulator.available()),
+    reason="qarpx built without CUDA-Q support (QARP_WITH_CUDAQ=OFF)",
+)
+def test_cudaq_engine_rejects_measured_cbits():
+    from qarp.engines import CudaqEngine
+
+    b = SimpleBlock(1)
+    b.x(0)
+    b.measure(0, 0)
+    b.build()
+    sampler = Sampler(ket=b, n_shots=10, measured_cbits=[0])
+    with pytest.raises(CapabilityError, match="does not record it"):
+        CudaqEngine(target="qpp").build([sampler])
+
+
+# ── Declared capabilities (conventions §20) ───────────────────────────────
+
+
+class _CountsOnlyEngine(Engine):
+    """Base defaults: ``supported_consumes`` is ``{COUNTS}``."""
+
+    def _sweep(self, *args, **kwargs):
+        raise NotImplementedError
+
+
+class _InherentlyNoisyEngine(_CountsOnlyEngine):
+    """Noise that cannot be switched off, and no ``noise_model`` attribute."""
+
+    @property
+    def provides_amplitudes(self) -> bool:
+        return False
+
+
+def test_undeclared_consumes_rejected_at_build():
+    sv = StateVector(ket=_plus_ket(), operator=_h())
+    with pytest.raises(CapabilityError, match="supported_consumes"):
+        _CountsOnlyEngine().build([sv])
+
+
+def test_in_tree_engines_declare_both_consumes():
+    both = frozenset(Consumes)
+    assert QarpEngine.supported_consumes == both
+    assert CudaqEngine.supported_consumes == both
+    assert _StubEngine.supported_consumes == both
+
+
+def test_inherently_noisy_engine_rejects_noiseless_primitive():
+    """The guard reads provides_amplitudes, not only a noise_model attribute,
+    and names no noise_model the engine does not have."""
+    shadow = PauliShadow(QubitOperator("Z0"), _plus_ket(), n_settings=20, seed=0)
+    with pytest.raises(CapabilityError, match="noiseless") as info:
+        _InherentlyNoisyEngine().build([shadow])
+    assert "noise_model" not in str(info.value)
+    assert "cannot provide exact amplitudes" in str(info.value)

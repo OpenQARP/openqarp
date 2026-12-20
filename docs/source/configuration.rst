@@ -225,9 +225,13 @@ Gate fusion
 
 Every kernel call is a pass over all :math:`2^n` amplitudes, so the cost of
 a statevector run is passes × state size, not gates × state size.  Before
-dispatching, ``QarpSimulator`` fuses runs of gates into dense blocks of up to
+dispatching, ``QarpSimulator`` fuses runs of gates into blocks of up to
 ``fusion_max_qubits`` qubits and applies each block in one pass — the
-optimisation behind qiskit-aer's ``fusion_enable``.  It is exact (global
+optimisation behind qiskit-aer's ``fusion_enable`` — when the pass costs less
+than the block's gates would.  A diagonal block, such as a run of controlled
+phases, runs one multiply per amplitude.  The prices are fixed per kernel and
+do not depend on the thread count, so the fused stream is the same at every
+count.  It is exact (global
 phase included) and applies to ``statevector``, ``run`` and ``batch_run``;
 ``unitary_matrix``, the adjoint gradient and noisy trajectories run gate by
 gate.
@@ -297,8 +301,10 @@ hands its circuits to the engine unbuilt, and the engine plans a
 declaration before building, so ``QPE`` and ``DOSQPE``, whose blocks declare
 their controlled-U ladder, never build the ladder on a ``QarpEngine``
 without a device: their ``block`` stays unbuilt and the run goes through one
-controlled-powers kernel whatever the ancilla count.  The same holds for any
-primitive over such a block, ``PauliAveraging`` included.
+controlled-powers kernel whatever the ancilla count.  The rounds of
+``IQPE``'s classical loop do the same, as ``IQPERoundBlock`` declares its
+controlled power.  The same holds for any primitive over such a block,
+``PauliAveraging`` included.
 ``QarpEngine(structured=False)`` builds the full circuit instead.
 
 To see what runs, ``block.kernels()`` lists the kernels ``statevector``

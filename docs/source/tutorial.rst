@@ -685,6 +685,9 @@ The toolbox
    * - ``DOSQPE``
      - density-of-states QPE with a mixed probe
      - ``mwe_dosqpe.ipynb``
+   * - ``IQPE``
+     - iterative phase estimation on one ancilla, as a classical loop or one dynamic circuit
+     - ``mwe_iqpe.ipynb``
    * - ``MMQCELS``
      - multi-modal QCELS eigenvalue fitting
      - ``mwe_mmqcels.ipynb``

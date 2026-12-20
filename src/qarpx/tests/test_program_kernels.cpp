@@ -14,6 +14,7 @@
 
 #include <complex>
 #include <numeric>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -196,6 +197,47 @@ TEST(ProgramKernels, ControlledPowersShareSquaresAcrossExponents) {
         expected = applied(expected, power, targets, uint64_t{1} << controls[j]);
     }
     EXPECT_LT(max_diff(QarpSimulator().program_statevector(p, n, psi), expected), 1e-10);
+}
+
+TEST(ProgramKernels, ControlledPowersStayUnitaryAtLargeExponents) {
+    // A unitary keeps a normalised state normalised at any exponent.
+    const int n = 4;
+    const std::vector<uint32_t> targets = {1, 2};
+    const Mat V = random_unitary(2, 41);
+    for (int k : {20, 40, 50, 60, 63}) {
+        const auto psi = random_state(n, 40 + static_cast<uint32_t>(k));
+        Program p;
+        p.add_controlled_powers({0}, {uint64_t{1} << k}, targets, V);
+        const auto out = QarpSimulator().program_statevector(p, n, psi);
+        double norm = 0.0;
+        for (const auto& a : out) norm += std::norm(a);
+        EXPECT_NEAR(norm, 1.0, kTol) << "exponent 2^" << k;
+    }
+}
+
+TEST(ProgramKernels, PermutationTableHonoursItsTolerance) {
+    // P(1e-12) is within the default tolerance of the identity, not within 1e-13;
+    // H·Z·H is X up to rounding, well within both.
+    const std::vector<Command> near_identity = {Command(GateType::P, 0u, Param(1e-12))};
+    EXPECT_TRUE(permutation_table(near_identity, {0}, 1, 64).has_value());
+    EXPECT_FALSE(permutation_table(near_identity, {0}, 1, 64, 1e-13).has_value());
+    const std::vector<Command> hzh = {Command(GateType::H, 0u), Command(GateType::Z, 0u),
+                                      Command(GateType::H, 0u)};
+    const auto t = permutation_table(hzh, {0}, 1, 64, 1e-13);
+    ASSERT_TRUE(t.has_value());
+    EXPECT_EQ(*t, (std::vector<uint64_t>{1, 0}));
+}
+
+TEST(ProgramKernels, PermutationTableChecksSmallCouplingsAgainstItsTolerance) {
+    // Rx(1.9e-14) couples |0> and |1> by 9.5e-15: within the default tolerance
+    // of the identity, not within 1e-18, although the entry is below 1e-14.
+    const std::vector<Command> tiny = {Command(GateType::Rx, 0u, Param(1.9e-14))};
+    EXPECT_TRUE(permutation_table(tiny, {0}, 1, 64).has_value());
+    EXPECT_FALSE(permutation_table(tiny, {0}, 1, 64, 1e-18).has_value());
+    // 1000 of them leave the identity by 9.5e-12 in all: no table at 1e-12.
+    const std::vector<Command> many(1000, tiny[0]);
+    EXPECT_TRUE(permutation_table(many, {0}, 1, 64).has_value());
+    EXPECT_FALSE(permutation_table(many, {0}, 1, 64, 1e-12).has_value());
 }
 
 TEST(ProgramKernels, InvalidKernelsAreRejectedOnInsertion) {
@@ -561,6 +603,169 @@ TEST(ProgramKernels, MeasurementOutsideTheLastGatesKernelIsRejected) {
     p.add_gates({measure(0, 0)});
     p.add_permutation({0, 1}, {1, 0, 3, 2});
     EXPECT_THROW((void)QarpSimulator().program_run(p, 2, 10, 1u), std::invalid_argument);
+}
+
+// ── Grouped derivation (detail::restricted_table) ──────────────────────────
+//
+// Oracles: tests/reference_unitary.h for small spans, integer arithmetic
+// for the 10-qubit slab fixture; the work counter says how many groups ran.
+
+namespace {
+
+std::optional<std::vector<uint64_t>> restricted(const std::vector<Command>& cmds, uint32_t k,
+                                                uint32_t max_work_log2, uint64_t* work,
+                                                unsigned team = 0) {
+    return detail::restricted_table(cmds, k, k, max_work_log2, work, team);
+}
+
+// Rest {0, 1}, both changed by CP-built CXs; qubits 2 and 3 fixed.
+std::vector<Command> rest_pair() {
+    auto cmds = cx_via_cp(0, 1);
+    const auto back = cx_via_cp(1, 0);
+    cmds.insert(cmds.end(), back.begin(), back.end());
+    return cmds;
+}
+
+}  // namespace
+
+TEST(ProgramDerivation, GroupsShareOneSimulationAndKeepTheTable) {
+    // X and SWAP on fixed qubits only move the tracked value; CP(π) twice on
+    // two fixed qubits only multiplies the phase.  Neither splits a group.
+    std::vector<Command> shared = {Command(GateType::X, 2), Command(GateType::SWAP, 2, 3),
+                                   Command(GateType::CP, 2, 3, Param(M_PI))};
+    const auto pair = rest_pair();
+    shared.insert(shared.end(), pair.begin(), pair.end());
+    shared.emplace_back(GateType::CP, 2, 3, Param(M_PI));
+
+    auto two = shared;
+    two.emplace_back(GateType::CX, 2, 0);  // sliced by qubit 2: identity or X
+    auto four = two;
+    four.emplace_back(GateType::CX, 3, 1);
+
+    for (const auto& [cmds, groups] : {std::pair{shared, 1}, {two, 2}, {four, 4}}) {
+        const auto reference = permutation_of(reference_unitary(cmds, 4));
+        ASSERT_FALSE(reference.empty());
+        uint64_t work = 0;
+        const auto t = restricted(cmds, 4, 64, &work);
+        ASSERT_TRUE(t.has_value());
+        EXPECT_EQ(*t, reference);
+        EXPECT_EQ(work, static_cast<uint64_t>(groups));
+    }
+
+    auto phased = two;
+    phased.emplace_back(GateType::S, 0);
+    ASSERT_TRUE(permutation_of(reference_unitary(phased, 4)).empty());
+    uint64_t work = 0;
+    EXPECT_FALSE(restricted(phased, 4, 64, &work).has_value());
+}
+
+TEST(ProgramDerivation, PhaseOnlyOpsMultiplyEachAssignmentsPhase) {
+    // CP(π) and MCZ on the two fixed qubits: once is −1 where both read 1,
+    // twice cancels.
+    for (const Command& op : {Command(GateType::CP, 2, 3, Param(M_PI)),
+                              Command(GateType::MCZ, SmallVector<uint32_t, 2>{2, 3})}) {
+        auto once = rest_pair();
+        once.push_back(op);
+        ASSERT_TRUE(permutation_of(reference_unitary(once, 4)).empty());
+        EXPECT_FALSE(restricted(once, 4, 64, nullptr).has_value());
+        auto twice = once;
+        twice.push_back(op);
+        const auto reference = permutation_of(reference_unitary(twice, 4));
+        ASSERT_FALSE(reference.empty());
+        const auto t = restricted(twice, 4, 64, nullptr);
+        ASSERT_TRUE(t.has_value());
+        EXPECT_EQ(*t, reference);
+    }
+}
+
+TEST(ProgramDerivation, EqualSlicesFromDifferentBasesShareAVariant) {
+    // CCX(2, 3, 0) slices to the identity on three bases and to X on one.
+    auto cmds = rest_pair();
+    cmds.emplace_back(GateType::CCX, SmallVector<uint32_t, 2>{2, 3, 0});
+    const auto reference = permutation_of(reference_unitary(cmds, 4));
+    ASSERT_FALSE(reference.empty());
+    uint64_t work = 0;
+    const auto t = restricted(cmds, 4, 64, &work);
+    ASSERT_TRUE(t.has_value());
+    EXPECT_EQ(*t, reference);
+    EXPECT_EQ(work, 2u);
+}
+
+TEST(ProgramDerivation, TheGroupCountAdmitsWhatTheAssignmentCountWouldNot) {
+    // MCZ on six fixed controls: 2 groups of 64 assignments.  Units 6, R = 4:
+    // 96 per group, 192 for two, 6144 per assignment; bound 7 · 2^6 = 448.
+    std::vector<Command> cmds = {
+        Command(GateType::H, 0),
+        Command(GateType::MCZ, SmallVector<uint32_t, 2>{2, 3, 4, 5, 6, 7, 0}),
+        Command(GateType::H, 0)};
+    const auto cx = cx_via_cp(0, 1);
+    cmds.insert(cmds.end(), cx.begin(), cx.end());
+    const auto reference = permutation_of(reference_unitary(cmds, 8));
+    ASSERT_FALSE(reference.empty());
+    uint64_t work = 0;
+    const auto t = restricted(cmds, 8, 6, &work);
+    ASSERT_TRUE(t.has_value());
+    EXPECT_EQ(*t, reference);
+    EXPECT_EQ(work, 2u);
+
+    // 96 ≤ 7 · 16 < 192: one group fits, the second does not.
+    EXPECT_FALSE(restricted(cmds, 8, 4, &work).has_value());
+
+    // 96 > 7 · 8: one group is already over the bound, so nothing is enumerated.
+    work = 12345;
+    EXPECT_FALSE(restricted(cmds, 8, 3, &work).has_value());
+    EXPECT_EQ(work, 12345u);
+}
+
+namespace {
+
+// Rest 0–7 (R² = 2^16, the parallel threshold), fixed 8 and 9.  H(0) twice
+// puts qubit 0 in the rest; the CP-built CX chain moves 1–7; CP(π) twice on
+// 8 and 9 only multiplies the phase.  `split` adds CX(8, 3), a second group.
+std::vector<Command> wide_rest(bool split) {
+    std::vector<Command> cmds = {Command(GateType::H, 0), Command(GateType::H, 0),
+                                 Command(GateType::CP, 8, 9, Param(M_PI))};
+    for (uint32_t r = 0; r + 1 < 8; ++r) {
+        const auto cx = cx_via_cp(r, r + 1);
+        cmds.insert(cmds.end(), cx.begin(), cx.end());
+    }
+    if (split) cmds.emplace_back(GateType::CX, 8, 3);
+    cmds.emplace_back(GateType::CP, 8, 9, Param(M_PI));
+    return cmds;
+}
+
+// The same circuit on integers: the CX chain, then CX(8, 3).
+std::vector<uint64_t> wide_rest_table(bool split) {
+    std::vector<uint64_t> t(1u << 10);
+    for (uint64_t x = 0; x < t.size(); ++x) {
+        uint64_t v = x;
+        for (uint32_t r = 0; r + 1 < 8; ++r) v ^= ((v >> r) & 1) << (r + 1);
+        if (split) v ^= ((v >> 8) & 1) << 3;
+        t[x] = v;
+    }
+    return t;
+}
+
+}  // namespace
+
+TEST(ProgramDerivation, SlabsAtEveryTeamSizeGiveTheSerialTable) {
+    for (bool split : {false, true}) {
+        const auto cmds = wide_rest(split);
+        const auto want = wide_rest_table(split);
+        for (unsigned team : {1u, 2u, 8u}) {
+            uint64_t work = 0;
+            const auto t = restricted(cmds, 10, 64, &work, team);
+            ASSERT_TRUE(t.has_value()) << "team " << team;
+            EXPECT_EQ(*t, want) << "team " << team;
+            EXPECT_EQ(work, split ? 2u : 1u);
+        }
+        // CH(7, 5) first breaks only the columns with bit 7 set, the upper
+        // slabs; their failure must stop the whole derivation.
+        auto broken = cmds;
+        broken.insert(broken.begin(), Command(GateType::CH, 7, 5));
+        for (unsigned team : {1u, 2u, 8u})
+            EXPECT_FALSE(restricted(broken, 10, 64, nullptr, team).has_value()) << "team " << team;
+    }
 }
 
 // ── Digests ─────────────────────────────────────────────────────────────

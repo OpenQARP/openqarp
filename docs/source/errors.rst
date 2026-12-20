@@ -12,6 +12,12 @@ unsupported" from a generic bad argument should catch it by name.
 
     from qarp.errors import CapabilityError
 
+A remote engine adds one more type: :class:`~qarp.errors.RemoteJobError`, a
+``RuntimeError`` raised by :class:`~qarp.engines.OqtopusEngine` when a job the
+service accepted ends ``failed`` or ``cancelled`` (or succeeds without a
+result payload).  It is not a capability failure — the request was legitimate
+— and carries ``job_id``, ``status`` and the service ``message`` as attributes.
+
 Where it is raised
 -------------------
 
@@ -28,16 +34,20 @@ and the emit boundary is reached when you call ``to_<sdk>()``.
 
    * - Condition
      - Message (abridged)
+   * - A primitive consumes a ``Consumes`` member outside the engine's ``supported_consumes`` (a ``StateVector`` on a counts-only engine). Checked first
+     - ``{Primitive} consumes {X}, outside {Engine}.supported_consumes {...}``
    * - Primitive built with a target outside its ``supported_targets``
      - ``{Primitive} built with target {X}, outside its supported_targets {...}``
    * - ``StateVector`` inferred target is ``SAMPLING`` (``ket`` given, no ``bra``/``operator``), see `StateVector versus Sampler`_ below
      - ``StateVector does not serve SAMPLING. ... use Sampler(n_shots=qarp.EXACT)``
    * - A ``consumes=COUNTS`` primitive requests ``n_shots=qarp.EXACT`` but declares ``supports_exact=False``
-     - ``{Primitive} declares supports_exact=False (no meaningful ∞-shot limit); run it with a finite n_shots``
+     - ``{Primitive} declares supports_exact=False (no exact readout); run it with a finite n_shots``
    * - ``CuttingPrimitive`` constructed with ``n_shots=qarp.EXACT``. It self-rejects at construction, ahead of the engine check above, see `No infinite-shot limit`_ below
      - ``CuttingPrimitive has no ∞-shot limit (QPD experiment sampling is inherently stochastic); pass a finite n_shots``
-   * - A primitive needs exact amplitudes (``consumes=AMPLITUDES`` or ``n_shots=qarp.EXACT``) but the engine's noise model is active
-     - ``{Primitive} requires exact amplitudes (consumes=AMPLITUDES or n_shots=qarp.EXACT), which {Engine} cannot provide: amplitudes are undefined under noise ...``
+   * - A primitive that requires a noiseless engine (``requires_noiseless``: the classical-shadow primitives) meets an active noise model, or an engine whose ``provides_amplitudes`` is ``False``
+     - ``{Primitive} requires a noiseless engine: its estimator applies an ideal-measurement inverse channel, so a noisy campaign would be silently biased.  {remedy}``
+   * - A primitive needs exact amplitudes (``consumes=AMPLITUDES`` or ``n_shots=qarp.EXACT``) but the engine's noise model is active, or its ``provides_amplitudes`` is ``False``
+     - ``{Primitive} requires exact amplitudes (consumes=AMPLITUDES or n_shots=qarp.EXACT).  {remedy}  Or use a sampling primitive with finite shots.`` The remedy is to disable an active noise model; otherwise it says ``{Engine} cannot provide exact amplitudes (provides_amplitudes is False)``
    * - An amplitude-consuming primitive's circuit contains a true mid-circuit operation (Reset, conditioned gate, measure-then-reuse)
      - ``{Primitive} requires exact amplitudes, but its circuit contains a true mid-circuit operation ({cmd}); the evolution is non-deterministic``
    * - An amplitude-consuming primitive's circuit was routed onto a device (logical→physical permutation is not the identity)
@@ -48,8 +58,10 @@ and the emit boundary is reached when you call ``to_<sdk>()``.
      - ``{Engine}: mid-circuit measurement / Reset / classical control is not supported in primitive '{name}'. ... Use QarpEngine for circuits with mid-circuit measurement``
    * - A primitive carrying ``initial_state`` declares ``accepts_initial_state = False`` (every primitive except ``Sampler`` and ``StateVector``), see `Initial State Injection in Primitives`_ below
      - ``{Primitive} does not accept initial_state: its estimator assumes auxiliary qubits start in |0…0⟩, so a full-register seed would silently corrupt the result.  Seed the register via Sampler or StateVector instead.``
-   * - A primitive carries ``initial_state`` but the engine's ``supports_initial_state`` is ``False`` (every engine but ``QarpEngine``)
-     - ``{Primitive} carries initial_state, but {Engine} cannot seed its register: state injection is a QarpSimulator capability (QarpEngine only).  Encode the state as gates instead (SynthesizedStateBlock).``
+   * - A primitive carries ``initial_state`` but the engine's ``supports_initial_state`` is ``False`` (every in-tree engine but ``QarpEngine``)
+     - ``{Primitive} carries initial_state, but {Engine} cannot seed its register: it does not set supports_initial_state.  Use an engine that does, or encode the state as gates (SynthesizedStateBlock).``
+   * - A ``Sampler`` reads the classical register (``measured_cbits``) on an engine whose ``supports_cbit_readout`` is ``False`` (every in-tree engine but ``QarpEngine``)
+     - ``{Primitive} reads the classical register (measured_cbits), but {Engine} does not record it: it does not set supports_cbit_readout.  Use an engine that does, or read qubits with measured_qubits instead.``
    * - A primitive carries ``initial_state`` and the router placed its register (the *initial* logical→physical map is not the identity; a final map moved only by SWAPs is fine — the seed still lands on the right wires)
      - ``{Primitive} carries initial_state in logical qubit order, but the router placed the register (initial_logical_to_physical is not the identity).  Use an architecture-free device.``
    * - **(compile time)** The device cannot run the circuit at all — it does not fit, a gate cannot be rebased onto the device gate set (the diagnostic lists every unreachable gate, sorted), routing fails (disconnected coupling map, bad initial mapping, a 3+-qubit gate reaching the router), or an asymmetric two-qubit gate would run against a directed edge. Raised by the C++ passes themselves, so ``qx.compile_for_device``, ``qx.route``, ``Transpiler.transpile`` and ``Block.optimize`` all raise it directly
@@ -112,8 +124,8 @@ against ``QarpEngine(n_shots=qarp.EXACT)`` constructed with noise already active
     noisy_engine = QarpEngine(device=noisy_device)
     noisy_engine.build([ht_exact])
     # CapabilityError: TermwiseHadamardTest requires exact amplitudes
-    # (consumes=AMPLITUDES or n_shots=qarp.EXACT), which QarpEngine cannot
-    # provide: amplitudes are undefined under noise ...
+    # (consumes=AMPLITUDES or n_shots=qarp.EXACT).  Amplitudes are undefined
+    # under noise ...
 
 See :doc:`engines` for the full worked example (including the ``n_shots=qarp.EXACT`` success
 path on a noise-free engine).

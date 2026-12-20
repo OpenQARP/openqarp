@@ -301,6 +301,41 @@ global phase exactly, because that phase becomes observable under control.
 
 The ancilla register resolves phase bins of width :math:`2^{-n_\mathrm{ancilla}}`.
 
+Iterative QPE Blocks
+^^^^^^^^^^^^^^^^^^^^
+
+Two blocks build the circuits of :ref:`Iterative Quantum Phase Estimation (IQPE) <iqpe-section>`.  Both put one
+ancilla on qubit 0 and the probe on qubits ``1`` through ``n``, and take a phase-exact ``unitary`` on the same register
+as ``state``.  Caller-owned blocks are deep-copied and never built or moved.
+
+``IQPERoundBlock`` is one round of the classical loop: ``H`` on the ancilla, the probe, the controlled unitary applied
+``power`` times, ``P(correction)`` (omitted when the correction is zero) and ``H`` on the ancilla, and, unless
+``measure=False``, the ancilla readout into cbit 0.  For an eigenphase :math:`\phi` the ancilla reads 1 with probability
+:math:`\sin^2(\pi\,\mathrm{power}\,\phi + \mathrm{correction}/2)`.  The controlled power is declared as a repeat, so
+a :code:`QarpEngine` without a device can run it as one kernel instead of ``power`` copies.
+
+``IQPEBlock`` is the whole dynamic circuit for ``n_bits`` bits: the probe once, then per round ``H``, the controlled
+unitary ``2**(n_bits-1-r)`` times, a phase gate :math:`P(-\pi/2^{r-s})` conditioned on each earlier cbit ``s``,
+``H``, and a measurement of the ancilla into cbit ``r``, with a reset between rounds.  The classical register read
+least significant bit first is the phase label.  Sample it with ``Sampler(measured_cbits=...)``.  ``n_bits`` is at
+most 20, since the circuit holds ``2**n_bits - 1`` controlled applications.
+
+.. code-block:: python
+
+   import numpy as np
+
+   from qarp.blocks import ComputationalBasisStateBlock, IQPEBlock, IQPERoundBlock, SimpleBlock
+
+   unitary = SimpleBlock(1, name="U")
+   unitary.p(0, 2 * np.pi * 0.3)
+   eigenstate = ComputationalBasisStateBlock([1])
+
+   # The round reading the second bit after a first bit of 1: power 4, correction -pi/2.
+   round_block = IQPERoundBlock(eigenstate, unitary, power=4, correction=-np.pi / 2).build()
+
+   # All four rounds in one circuit: 2 qubits, 4 cbits.
+   dynamic_block = IQPEBlock(eigenstate, unitary, n_bits=4).build()
+
 Givens Block
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 

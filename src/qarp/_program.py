@@ -11,6 +11,7 @@ construction.
 from __future__ import annotations
 
 import functools
+import math
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -35,6 +36,12 @@ K_DENSE = 8
 K_POWERS = 12
 # Widest table a permutation kernel (or a composition of them) may span.
 MAX_COMPOSE_QUBITS = 26
+# Deviation a permutation built from rounded gates shows anyway: one machine
+# epsilon per gate, times the gate's largest angle above 1 rad (an angle
+# carries its own relative rounding), never below 16 (3.6e-15, which covers
+# H·Z·H).
+_EPS = float(np.finfo(np.float64).eps)
+_MIN_ROUNDING_GATES = 16
 # Narrower registers always take the gate path: planning costs more than a
 # handful of 2^n sweeps saves there.
 MIN_QUBITS = 12
@@ -45,6 +52,19 @@ MIN_SPAN_GATES = 3
 _META = frozenset({qx.GateType.Barrier, qx.GateType.Measure, qx.GateType.GPhase})
 _TRAJECTORY = frozenset(
     {qx.GateType.Reset, qx.GateType.BranchBegin, qx.GateType.BranchElse, qx.GateType.BranchEnd}
+)
+# Commands that permute the basis without a phase: the gates slices a trial
+# keeps.  The table derivation steps over Barrier and Id as well.
+_CLASSICAL = frozenset(
+    {
+        qx.GateType.X,
+        qx.GateType.CX,
+        qx.GateType.CCX,
+        qx.GateType.SWAP,
+        qx.GateType.CSWAP,
+        qx.GateType.Barrier,
+        qx.GateType.Id,
+    }
 )
 
 
@@ -277,6 +297,43 @@ def _physical_gates(cmds) -> int:
     return sum(1 for c in cmds if _is_physical(c))
 
 
+def _rounding(cmds) -> float:
+    """The deviation from a permutation that rounding alone gives ``cmds``."""
+    units = 0.0
+    for c in cmds:
+        angles = (abs(p.value()) for p in c.params if p.is_concrete())
+        units += max(1.0, max(angles, default=0.0))
+    return max(_MIN_ROUNDING_GATES, units) * _EPS
+
+
+def _on_integers(cmds) -> bool:
+    """The derivation evaluates ``cmds`` on integers, at any width: classical
+    commands, and the ``H · MCZ · H`` that ``mcx`` emits."""
+    i = 0
+    while i < len(cmds):
+        c = cmds[i]
+        if len(c.condition_bits) > 0:
+            return False
+        if c.gate == qx.GateType.H and i + 2 < len(cmds):
+            mcz, h = cmds[i + 1], cmds[i + 2]
+            t = c.qubits[0]
+            if (
+                mcz.gate == qx.GateType.MCZ
+                and len(mcz.qubits) > 0
+                and list(mcz.qubits)[-1] == t
+                and h.gate == qx.GateType.H
+                and h.qubits[0] == t
+                and len(mcz.condition_bits) == 0
+                and len(h.condition_bits) == 0
+            ):
+                i += 3
+                continue
+        if c.gate not in _CLASSICAL:
+            return False
+        i += 1
+    return True
+
+
 _OPT_LEVELS = {0: qx.OptLevel.O0, 1: qx.OptLevel.O1, 2: qx.OptLevel.O2}
 
 
@@ -321,6 +378,28 @@ def _power(table: np.ndarray, count: int) -> np.ndarray:
     return result
 
 
+@dataclass
+class _Derived:
+    """What is known of one span's permutation table.  A table found at one
+    tolerance holds at every looser one, and a refusal at every tighter one."""
+
+    table: Optional[np.ndarray] = None
+    # Tightest tolerance the table was found at; 0 for a span on integers.
+    found_at: float = math.inf
+    # Loosest tolerance the span was refused at; inf for one on integers.
+    refused_at: float = -1.0
+    rounding: Optional[float] = None
+    derived: bool = False
+    on_integers: Optional[bool] = None
+
+    def settles(self, tolerance: float) -> bool:
+        return tolerance >= self.found_at or tolerance <= self.refused_at
+
+
+class _TrialAbort(Exception):
+    """A trial reached a kernel that is neither a permutation nor classical gates."""
+
+
 class _Planner:
     def __init__(self, commands: list, n_qubits: int, fusion_width: int):
         self.commands = commands
@@ -331,6 +410,10 @@ class _Planner:
         self._tables: dict = {}
         self._matrices: dict = {}
         self._below: dict[int, bool] = {}
+        self._trial_depth = 0
+        # How many times the span being walked is applied: above 1 inside the
+        # copies of a refused repeat.
+        self._applied = 1
 
     def _declared(
         self, node, span: list, qmap: list[int], dagger: bool = False
@@ -350,8 +433,9 @@ class _Planner:
         table = np.ascontiguousarray(image, np.int64)
         return Permutation(tuple(qmap[: node.n_qubits]), _inverse(table) if dagger else table)
 
-    def _inner_permutation(self, inner) -> Optional[tuple[list[int], np.ndarray]]:
-        """``(qubits in inner's frame, table)`` for a controlled block's inner."""
+    def _inner_permutation(self, inner, count: int = 1) -> Optional[tuple[list[int], np.ndarray]]:
+        """``(qubits in inner's frame, table)`` for a controlled block's inner,
+        applied ``count`` times."""
         if _has_pending_subs(inner) or inner.n_qubits > MAX_COMPOSE_QUBITS:
             return None
         inner = _source(inner)
@@ -360,19 +444,21 @@ class _Planner:
         if declared is not None:
             return _placement(inner), declared.table
         local = list(range(inner.n_qubits))
-        found = self._table(commands, local)
+        found = self._table(commands, local, count)
         return None if found is None else (local, found.table)
 
-    def _controlled(self, node, qmap: list[int], dagger: bool = False) -> Optional[Permutation]:
+    def _controlled(
+        self, node, qmap: list[int], dagger: bool = False, count: int = 1
+    ) -> Optional[Permutation]:
         """A permutation inner lifted under its controls (§6.1), inverted
-        under a dagger."""
+        under a dagger, for ``count`` applications."""
         if not isinstance(node, qx.ControlledBlock) or _has_pending_subs(node):
             return None
         n_ctrl = node.num_controls
         state = node.ctrl_state
         if node.n_qubits > MAX_COMPOSE_QUBITS:
             return None
-        inner = self._inner_permutation(node.inner())
+        inner = self._inner_permutation(node.inner(), count)
         if inner is None:
             return None
         inner_qubits, inner_table = inner
@@ -384,15 +470,58 @@ class _Planner:
         local = list(range(n_ctrl)) + [n_ctrl + q for q in inner_qubits]
         return Permutation(tuple(qmap[q] for q in local), _inverse(table) if dagger else table)
 
-    def _table(self, span: list, touched: list[int]) -> Optional[Permutation]:
+    def _table(
+        self, span: list, touched: list[int], count: int = 1, floor: bool = True
+    ) -> Optional[Permutation]:
+        """``span`` as a table exact enough to be applied ``count`` times,
+        times ``_applied``."""
         if len(touched) > MAX_COMPOSE_QUBITS:
             return None
+        count *= self._applied
         # Keyed in the span's own frame: repeats placed elsewhere share a table.
         key = (qx._local_commands_digest(span, touched), len(touched))
-        if key not in self._tables:
-            self._tables[key] = qx._permutation_table(span, touched, K_DERIVE, self.max_work_log2)
-        table = self._tables[key]
-        return None if table is None else Permutation(tuple(touched), table)
+        known = self._tables.setdefault(key, _Derived())
+        # A snap errs by up to the tolerance per application, hence the
+        # division by the count; ``floor`` stops at the span's rounding, which
+        # a true permutation shows too, and never goes above base.
+        base = qx._PERMUTATION_TOLERANCE
+        try:
+            tolerance = base / count
+        except OverflowError:
+            tolerance = 0.0
+        tries = [tolerance]
+        if floor and count > 1:
+            if known.rounding is None:
+                known.rounding = _rounding(span)
+            lowest = min(base, known.rounding)
+            tolerance = max(tolerance, lowest)
+            # Tried at the floor first: a table found there serves every count.
+            tries = [lowest, tolerance] if lowest < tolerance else [tolerance]
+        if known.derived and known.on_integers is None and not known.settles(tolerance):
+            # A second tolerance for the same span.  One evaluated on integers
+            # never reads it: what was derived stands for all.
+            known.on_integers = _on_integers(span)
+            if known.on_integers:
+                known.found_at, known.refused_at = (
+                    (math.inf, math.inf) if known.table is None else (0.0, -1.0)
+                )
+        for at in tries:
+            if known.settles(tolerance):
+                break
+            if at <= known.refused_at:
+                continue
+            table = self._derive(span, touched, at)
+            known.derived = True
+            if table is None:
+                known.refused_at = at
+            else:
+                known.table, known.found_at = table, at
+        if known.table is None or tolerance < known.found_at:
+            return None
+        return Permutation(tuple(touched), known.table)
+
+    def _derive(self, span: list, touched: list[int], tolerance: float):
+        return qx._permutation_table(span, touched, K_DERIVE, self.max_work_log2, tolerance)
 
     def _dense(self, span: list, touched: list[int], n_gates: int) -> Optional[Dense]:
         # Fusion covers a span of its own width or less, merging it with its
@@ -405,6 +534,8 @@ class _Planner:
             return None
         if not all(_has_unitary(c) for c in span):
             return None
+        if self._trial_depth:
+            raise _TrialAbort
         # Keyed in the span's own frame: a block repeated per site derives once.
         key = (qx._local_commands_digest(span, touched), len(touched))
         if key not in self._matrices:
@@ -501,21 +632,49 @@ class _Planner:
             self._emit(declared)
             return
         touched = sorted({q for c in span for q in c.qubits})
+        children = self._children(node, start, end, qmap, dagger)
         found: Optional[Kernel] = None
         # A declaring descendant is reached by descent, not by deriving or
         # densifying the span above it.
         if touched and not self._declares_below(node):
+            # A wide span's children are planned first: their tables cost a
+            # fraction of the span's.  Narrow spans, spans wider than any table
+            # and spans evaluated on integers keep the order below.
+            if (
+                K_DERIVE < len(touched) <= MAX_COMPOSE_QUBITS
+                and children is not None
+                and not _on_integers(span)
+            ):
+                trial = self._trial(children)
+                if trial is not None:
+                    for kernel in trial:
+                        self._emit(kernel)
+                    return
             found = self._table(span, touched)
             if found is None:
                 found = self._dense(span, touched, n_gates)
         if found is not None:
             self._emit(found)
             return
-        children = self._children(node, start, end, qmap, dagger)
         if children is None:
             self._emit(Gates(start, end))
             return
         self._walk_entries(children)
+
+    def _trial(self, entries) -> Optional[list[Kernel]]:
+        """``entries`` planned into a scratch list, or None when one of them
+        plans to a kernel that is neither a permutation nor classical gates;
+        an abort comes before any dense or ladder matrix is built."""
+        saved, self.kernels = self.kernels, []
+        self._trial_depth += 1
+        try:
+            self._walk_entries(entries)
+        except _TrialAbort:
+            return None
+        finally:
+            self._trial_depth -= 1
+            trial, self.kernels = self.kernels, saved
+        return trial
 
     def _walk_entries(self, entries) -> None:
         """Plan children or declared parts in order; a repeated entry is one
@@ -531,32 +690,55 @@ class _Planner:
             step = (e - s) // count
             found = None
             if count > 1:
-                found = self._repeated(kid, self.commands[s : s + step], kid_map, count, dagger)
+                span = self.commands[s : s + step]
+                found = self._repeated(kid, span, kid_map, count, dagger)
+                if found is None and self._trial_depth:
+                    raise _TrialAbort
             if found is not None:
                 self._emit(found)
+            elif count == 1:
+                self.walk(kid, s, e, kid_map, dagger)
             else:
-                for c in range(count):
-                    self.walk(kid, s + c * step, s + (c + 1) * step, kid_map, dagger)
+                self._copies(kid, s, step, kid_map, count, dagger)
             i += 1
 
+    def _copies(self, kid, s: int, step: int, kid_map: list[int], count: int, dagger: bool) -> None:
+        """``count`` copies of ``kid`` from ``s``, planned with ``_applied``
+        raised by the count, so no copy is snapped where the repeat was
+        refused.  Every copy is the same span, so the first one's kernels
+        stand for all of them."""
+        applied, self._applied = self._applied, self._applied * count
+        saved, self.kernels = self.kernels, []
+        try:
+            self.walk(kid, s, s + step, kid_map, dagger)
+        finally:
+            first, self.kernels = self.kernels, saved
+            self._applied = applied
+        for c in range(count):
+            for kernel in first:
+                if isinstance(kernel, Gates):
+                    kernel = Gates(kernel.start + c * step, kernel.end + c * step)
+                self._emit(kernel)
+
     def _single(
-        self, kid, span: list, qmap: list[int], dagger: bool = False
+        self, kid, span: list, qmap: list[int], dagger: bool = False, count: int = 1
     ) -> Optional[Permutation]:
         """One application of ``kid`` (``span``, in the root frame) as a
-        permutation from the sources ``walk`` tries, or None."""
+        permutation from the sources ``walk`` tries, exact enough to be
+        applied ``count`` times, or None."""
         found = self._declared(kid, span, qmap, dagger)
         if found is None:
-            found = self._controlled(kid, qmap, dagger)
+            found = self._controlled(kid, qmap, dagger, count)
         if found is None:
             touched = sorted({q for c in span for q in c.qubits})
-            found = self._table(span, touched) if touched else None
+            found = self._table(span, touched, count) if touched else None
         return found
 
     def _repeated(
         self, kid, span: list, qmap: list[int], count: int, dagger: bool = False
     ) -> Optional[Permutation]:
         """``count`` applications of a permutation ``kid`` as one table."""
-        found = self._single(kid, span, qmap, dagger)
+        found = self._single(kid, span, qmap, dagger, count)
         if found is None:
             return None
         return Permutation(found.qubits, _power(found.table, count))
@@ -608,17 +790,27 @@ class _Planner:
             return None
         m = len(key[1])
         # A permutation U composes into one gather through the per-child walk.
-        if self._table(commands, list(range(m))) is not None:
+        # No floor: a ControlledPowers kernel is exact where a snap is not.
+        if self._table(commands, list(range(m)), max(counts.values()), floor=False) is not None:
             return None
         # Per control one 2^m-wide pass, plus building U and its powers once.
         passes = len(counts) * (1 << m) + (len(commands) << (2 * m)) / (1 << self.n_qubits)
         if gates <= passes:
             return None
+        if self._trial_depth:
+            raise _TrialAbort
         matrix = np.asarray(qx._local_unitary(commands, list(range(m))))
         kernel = ControlledPowers(tuple(counts), tuple(counts.values()), key[1], matrix)
         return kernel, j
 
     def _emit(self, kernel: Kernel) -> None:
+        if self._trial_depth and not (
+            isinstance(kernel, Permutation)
+            or (
+                isinstance(kernel, Gates) and _on_integers(self.commands[kernel.start : kernel.end])
+            )
+        ):
+            raise _TrialAbort
         # Adjacent permutations compose inside qx.Program.add_permutation.
         last = self.kernels[-1] if self.kernels else None
         if isinstance(kernel, Gates) and isinstance(last, Gates) and last.end == kernel.start:
@@ -703,10 +895,63 @@ def merged(kernels: list, cmds: list) -> list:
     return out
 
 
+def _cover(
+    kernels: list, i: int, qubits: frozenset, step: int, cmds: list
+) -> Optional[tuple[int, Permutation]]:
+    """The index and kernel of the nearest kernel from ``i`` in direction ``step`` that
+    acts on ``qubits``, when it is a permutation covering them; None past a
+    fence or at a kernel that does not cover them."""
+    j = i + step
+    while 0 <= j < len(kernels):
+        touched = _touched(kernels[j], cmds)
+        if touched is None:
+            return None
+        if touched & qubits:
+            found = kernels[j]
+            if isinstance(found, Permutation) and qubits <= set(found.qubits):
+                return j, found
+            return None
+        j += step
+    return None
+
+
+def _fold_classical(kernels: list[Kernel], cmds: list) -> list[Kernel]:
+    """Kernels with every barrier-free gates kernel the derivation evaluates
+    on integers composed into the nearest permutation on its qubits, earlier
+    side first, when that permutation covers them; kernels on other qubits
+    commute past it."""
+    out = list(kernels)
+    i = 0
+    while i < len(out):
+        glue = out[i]
+        span = cmds[glue.start : glue.end] if isinstance(glue, Gates) else None
+        # A barrier stays where the user put it: it fences the gate path.
+        if not span or not _on_integers(span) or any(c.gate == qx.GateType.Barrier for c in span):
+            i += 1
+            continue
+        qubits = frozenset(q for c in span for q in c.qubits)
+        for step in (-1, 1):
+            cover = _cover(out, i, qubits, step, cmds)
+            if cover is None:
+                continue
+            j, perm = cover
+            # The glue evaluated on integers over the permutation's qubits.
+            table = qx._permutation_table(span, list(perm.qubits), 0, 0)
+            if table is None:
+                continue
+            composed = table[perm.table] if step < 0 else perm.table[table]
+            out[j] = Permutation(perm.qubits, composed)
+            del out[i]
+            break
+        else:
+            i += 1
+    return out
+
+
 def _finish(kernels: list, cmds: list) -> Optional[Plan]:
     """The plan, or None without a structured kernel or with a measurement or
     classical condition anywhere but the last gates kernel."""
-    kernels = merged(kernels, cmds)
+    kernels = merged(_fold_classical(kernels, cmds), cmds)
     if all(isinstance(k, Gates) for k in kernels):
         return None
     for i, k in enumerate(kernels):

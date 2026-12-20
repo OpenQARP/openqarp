@@ -7,8 +7,162 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `qarp.algorithms.IQPE`, iterative phase estimation: `n_bits` bits of an
+  eigenphase on one ancilla, one bit per round, the inverse QFT replaced by
+  phase corrections from the bits already read.  By default it runs a
+  classical loop of one circuit per round, each bit the majority vote over
+  that round's shots, on every engine and under `n_shots=qarp.EXACT`;
+  `dynamic=True` runs one circuit that measures, resets and reuses the
+  ancilla with classically conditioned corrections, whose shot distribution
+  is that of textbook QPE.  See `examples/algorithms/composite/mwe_iqpe.ipynb`.
+- `qarp.blocks.IQPERoundBlock`, one round of the classical loop, and
+  `qarp.blocks.IQPEBlock`, the whole dynamic circuit.
+- `Sampler(measured_cbits=...)` reads the end-of-shot classical register
+  instead of qubits, so a measured-then-reset qubit can be read.  Finite
+  shots only, and only on an engine that records the register:
+  `Engine.supports_cbit_readout`, `True` on `QarpEngine`; other engines raise
+  `CapabilityError` at build.
+- `qarp.engines.OqtopusEngine`, the first remote engine: it runs
+  counts-consuming primitives on an OQTOPUS device through sampling jobs.
+  It compiles every circuit for the device itself, to the `x, sx, rz, cx`
+  basis and the directed coupling map of the service's `device_info`, and
+  submits one OpenQASM 3 program per circuit with server-side transpilation
+  switched off; counts come back in logical qubit order.  `Sampler`,
+  `PauliAveraging`, VQE and the parameter-shift, finite-difference and SPSA
+  gradients work unchanged, and `batch_run` submits every job of a sweep
+  before waiting once, so a parameter-shift gradient is one round trip.
+  What a remote device cannot do raises `CapabilityError` before any job is
+  submitted, and `mitigation_info` is forwarded to the service's readout
+  mitigation.  See the *OqtopusEngine — remote execution* section of the
+  engines page and `examples/engines/mwe_oqtopus.ipynb`.
+- `qarp.engines.RemoteOqtopusTransport`, the default transport, over the
+  `oqtopus-client` SDK that the new `oqtopus` extra installs
+  (`pip install "openqarp[oqtopus]"`), which keeps polling through rate
+  limiting, server errors and lost connections until the engine's `timeout`;
+  `LocalOqtopusTransport`, which runs
+  the same programs on the local simulator with no extra and no credential;
+  and the `OqtopusTransport` protocol both implement.
+- `qarp.devices.device_from_oqtopus`: a `Device` from the service's
+  `device_info`.
+- `qarp.errors.RemoteJobError`, raised for a job the service fails or
+  cancels, carrying `job_id`, `status` and the service message.
+- The `sx_rz` rebase target, `{X, SX, Rz, CX}`: `qx.sx_rz_gateset()` and the
+  `"sx_rz"` rule set, which rewrites every other single-qubit gate as an
+  `Rz·SX·Rz` sandwich with its exact global phase.
+- The extension contract (conventions §20): what a package outside this
+  repository may build on, and how core treats it.  The `Engine` hooks a
+  third-party engine implements keep their underscored names and are
+  documented, with reserved attribute names and a signature test.  The guide
+  is the new *Extensions* page, and `templates/extension/` is a minimal
+  package to copy, tested in CI.  See
+  `examples/engines/mwe_extension_engine.ipynb`.
+- `qx.PauliChannelTable`: Pauli channels attached to command indices, passed
+  to `QarpSimulator.run` and `batch_run` as `pauli_channels=`.  One-qubit rows
+  carry `(p_x, p_y, p_z)`, two-qubit rows the 15 `PauliChannel2q`
+  probabilities.  A row may name a qubit the command does not touch, so
+  spectator and crosstalk errors are expressible.  An active table takes the
+  trajectory path.
+- A `qx.SamplingResult` constructor, `SamplingResult(counts, n_shots,
+  n_qubits, *, n_cbits=0, cbit_history=())`, with full validation, so an
+  engine written in Python returns the common result type.
+- `qarp.testing`: `check_engine(make_engine)` and
+  `check_resource_modeler(modeler)`, conformance checks against the
+  extension contract that raise `AssertionError` naming the failed check.
+- `Engine.supported_consumes`, the `Consumes` members an engine handles.  The
+  base default is `{COUNTS}`; `QarpEngine` and `CudaqEngine` declare
+  `{COUNTS, AMPLITUDES}`.
+- `Engine.__init__(*, seed=None, n_shots=10_000)`, which a subclass calls
+  first.
+- `qarp.engines.CompiledCircuit`, the compiled-circuit record an engine's
+  hooks receive, is exported.
+
+### Changed
+
+- The `qarpx` ABI is 20.  An editable checkout reinstalls after pulling,
+  or `import qarp` refuses the old build.
+- `qarp.engines.Runnable` gains the member `measured_cbits`.  Engines read it
+  with `getattr`, so a class written without it still builds and runs; a
+  static check against the protocol asks for the attribute.
+- Structured execution plans the children of a span wider than 10 qubits
+  before deriving the span's own permutation table, and keeps them when they
+  plan to permutations and classical gates.  Classical gates between
+  permutations join the nearest permutation that covers them.  On
+  qlbm-qarp's multi-speed lattice Boltzmann steps with obstacles, building
+  the program drops from 4.4 to 0.1 s at 32x32 and from 17 to 0.08 s with a
+  specular wall, with the same kernels, or fewer with a specular wall.
+- Deriving a permutation table simulates each distinct sliced stream once and
+  runs the derivation's own loop in parallel instead of each gate: a 32x32
+  wall derives in 1.4 ms on 14 threads instead of 1.05 s.  Some spans the work
+  bound rejected before now derive.
+- `QarpSimulator` runs `CP`, `CS`, `CSdg` and `CRz` as diagonal kernels, a
+  one-control `MCZ` as `CZ`, and a diagonal fused block as one multiply per
+  amplitude.  Fusion keeps a block only when its pass costs less than its
+  gates, with fixed per-kernel prices, so the fused stream is the same at
+  every thread count.  Amplitudes change by floating-point rounding only.
+  One gate-path step of qlbm-qarp's 64x64 lattice with an obstacle drops
+  from 27.2 to 10.9 s at one thread and from 4.0 to 3.1 s at 14.  On
+  registers of about 17 qubits at many threads some two-gate blocks now run
+  unfused: qlbm-qarp's 16x16 step takes 1.48 instead of 1.32 ms at 14
+  threads.
+- `QITE` checks capabilities instead of the engine class: it needs
+  `supports_initial_state` and a host statevector simulator, and the error
+  names the missing capability.
+- A `requires_noiseless` primitive is also rejected by an engine reporting
+  `provides_amplitudes = False`, with or without a `noise_model` attribute.
+- `QarpEngine` and `CudaqEngine` validate `n_shots`: 0 or a negative value is
+  a `ValueError`, a `bool` or a float a `TypeError`.  `np.integer` and
+  `Shots.EXACT` are accepted.
+
 ### Fixed
 
+- Controlled powers lost normalisation at large exponents.  The kernel built
+  `U^(2^b)` by repeated squaring, which doubles the departure from unitarity
+  at each step: probabilities summed to 1.00002 at exponent 2^40, 1.02 at
+  2^50 and grew without bound beyond.  Every eighth square is now projected
+  back onto the unitaries, so a power's departure from unitarity no longer
+  grows with the exponent: it stays of the order of 2^8 times that of `U`
+  itself.
+- A block within `1e-10` of a permutation ran as that permutation even when
+  repeated: a near-identity `U` raised to a large power lost a phase that
+  the power makes large.  A span applied `count` times must now hold within
+  `1e-10` divided by the count to run as a permutation, but not below its
+  own rounding (one machine epsilon per gate, times the gate's angle above
+  1 rad, at least 16), nor above `1e-10`; a repeat that does not is walked
+  copy by copy under the same bound.  A controlled `U` repeated as a ladder
+  must hold within `1e-10` divided by its largest power, with no floor,
+  else it runs as a controlled-powers kernel.  A coupling of `1e-14` or
+  less no longer escapes these bounds: `Rx(θ)` below `2e-14` rad kept its
+  angle out of every power.  The count is that of a declared `Repeat`, not
+  under a dagger.  QPE over a `U` built from rounded gates, such as
+  Clifford+T Toffolis, is slower for it from 15 to 18 ancillas on, where its
+  ladder no longer runs as a permutation.
+- Circuit plots of hybrid programs.  `plot()` raised `ValueError` for a block
+  with a gate or a reset after a measurement, or with a qubit measured
+  twice, and drew every measurement in the last column.  Measurements are
+  now drawn in time order, a reset as the box `|0>` and a barrier as a
+  dashed line.  A barrier with no qubits was left out of the plot; it now
+  fences every wire.  Gates under a classical condition were drawn as
+  unconditional gates; they are now joined to a classical wire that names
+  the condition (`c0=1`), and the measurement that writes the bit points to
+  the same wire.
+- Circuit plots with long labels.  Gate boxes and block boxes had a fixed
+  size, so a label such as `Ry(0.8)` or a block name ran over its box and
+  over the neighbouring gates.  Boxes and their columns now grow to fit the
+  label at the default figure size; a narrower `figsize` still squeezes
+  them.
+- A primitive with `initial_state` now runs on a register wider than its block:
+  a `QarpEngine` device wider than the block, or a `StateVector` operator wider
+  than the ket.  The extra qubits start in |0⟩.  `Sampler` and `StateVector`
+  raised `ValueError` there, and so did the adjoint gradient.
+- `integrals_from_mf`, `unrestricted_integrals_from_mf`, and
+  `active_space_from_mf` now honor PySCF density fitting and use custom
+  `mf._eri` AO integrals when density fitting is disabled. The change also
+  applies to `fermion_operator_from_mf` through `integrals_from_mf`.
+  `active_space_from_mf` transforms only active MOs, preserves the high-spin
+  ROHF reference occupations, and raises `ValueError` for invalid active
+  windows that previously returned incorrect results.
 - `SimpleBlock.from_qasm3` resolves registers by name.  It ignored the name
   in `qubit[N] name;` and in every operand, so a program with two qubit
   registers was read onto the qubits of the last one (`cx a[0], b[0]` became

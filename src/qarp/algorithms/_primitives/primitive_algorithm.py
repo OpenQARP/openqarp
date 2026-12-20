@@ -11,6 +11,8 @@ for them).
 from abc import ABC, abstractmethod
 from typing import Any, Optional, Union
 
+import numpy as np
+
 from ..._sampling_distribution import PrimitiveResult
 from ..._types import Consumes, Shots
 from .target import Target
@@ -50,10 +52,11 @@ class PrimitiveAlgorithm(ABC):
       statistics (the default); ``Consumes.AMPLITUDES`` — estimator
       contracts simulator statevectors directly, and engines dispatch
       to ``run_from_amplitudes(compiled_circuits)`` instead of sampling.
-    - ``supports_exact``: ``True`` iff the protocol has a meaningful ∞-shot
-      limit.  Consulted only for COUNTS consumers (an AMPLITUDES
-      primitive is always exact); ``False`` for inherently stochastic
-      protocols (CuttingPrimitive).
+    - ``supports_exact``: ``True`` iff the protocol has an exact readout
+      (``n_shots=qarp.EXACT``).  Consulted only for COUNTS consumers (an
+      AMPLITUDES primitive is always exact); ``False`` for inherently
+      stochastic protocols (CuttingPrimitive) and for a ``Sampler`` reading
+      the classical register.
     - ``supports_backprop_gradient``: ``True`` iff the primitive is eligible for
       the engine's adjoint backprop gradient path (``Engine.run_gradient``).
       Default ``False`` — sampling primitives use the parameter-shift
@@ -92,6 +95,10 @@ class PrimitiveAlgorithm(ABC):
     # seed would silently corrupt them.
     initial_state: Any = None
     accepts_initial_state: bool = False
+    # Classical-register readout — class-level None so engines can read the
+    # field on every primitive; rejected in ``Engine._validate_primitive``
+    # unless the engine sets ``supports_cbit_readout``.
+    measured_cbits: Optional[list[int]] = None
 
     def __init__(
         self,
@@ -113,6 +120,23 @@ class PrimitiveAlgorithm(ABC):
         self.sub_blocks: list = []
         self.compiled: list = []
         self.built_empty = False
+
+    def initial_state_at(self, n_qubits: int) -> Optional[np.ndarray]:
+        """``initial_state`` as complex128 amplitudes over ``n_qubits``, or None.
+
+        A register wider than the seed (a device, or an operator wider than the
+        ket) starts its extra, higher qubits in |0⟩.  Any other length mismatch
+        reaches the simulator unchanged, which rejects it.
+        """
+        if self.initial_state is None:
+            return None
+        psi = np.ascontiguousarray(self.initial_state, dtype=np.complex128)
+        dim = 1 << n_qubits
+        if psi.ndim != 1 or psi.size >= dim or psi.size & (psi.size - 1):
+            return psi
+        padded = np.zeros(dim, dtype=np.complex128)
+        padded[: psi.size] = psi
+        return padded
 
     @property
     def bra(self) -> Any:

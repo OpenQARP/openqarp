@@ -41,6 +41,9 @@ class Runnable(Protocol):
     # None, or LSB-indexed ket-seeding amplitudes (ndarray — typed Any for the
     # same layering reason as operator).
     initial_state: Any
+    # None, or the cbits whose end-of-shot values the result reads instead of
+    # qubits; needs an engine that records the classical register.
+    measured_cbits: Optional[list[int]]
     n_shots: Optional[Union[int, Shots]]
     # The estimator.
     consumes: Consumes
@@ -54,3 +57,6 @@ class Runnable(Protocol):
     def run(self, results: list) -> Any: ...
 
     def run_from_amplitudes(self, compiled_circuits: list, simulator=None) -> Any: ...
+
+    # ``initial_state`` over a register of ``n_qubits``, the extra qubits in |0⟩.
+    def initial_state_at(self, n_qubits: int) -> Any: ...

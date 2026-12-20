@@ -17,12 +17,12 @@ import pytest
 DEFERRED = ("hypernetx", "quimb", "cvxpy", "matplotlib.pyplot", "scipy.stats")
 
 
-def _loaded_after(statement: str) -> list[str]:
+def _loaded_after(statement: str, modules: tuple[str, ...] = DEFERRED) -> list[str]:
     script = textwrap.dedent(
         f"""
         import sys
         {statement}
-        print(",".join(m for m in {DEFERRED!r} if m in sys.modules))
+        print(",".join(m for m in {modules!r} if m in sys.modules))
         """
     )
     out = subprocess.run(
@@ -37,10 +37,21 @@ def _loaded_after(statement: str) -> list[str]:
 
 @pytest.mark.parametrize(
     "statement",
-    ["import qarp.algorithms", "import qarp.blocks, qarp.operators, qarp.graphs"],
+    [
+        "import qarp.algorithms",
+        "import qarp.blocks, qarp.operators, qarp.graphs",
+        "import qarp.testing",
+    ],
 )
 def test_public_packages_do_not_load_deferred_modules(statement):
     assert _loaded_after(statement) == []
+
+
+def test_import_qarp_leaves_the_testing_kit_out():
+    """``qarp.testing`` is a namespace like the others: ``import qarp`` does
+    not load it, and it loads the algorithms only when a check runs."""
+    assert _loaded_after("import qarp", ("qarp.testing",)) == []
+    assert _loaded_after("import qarp.testing", ("qarp.algorithms",)) == []
 
 
 def test_lazy_names_load_their_dependency_on_first_use():

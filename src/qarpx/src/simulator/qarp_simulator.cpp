@@ -3,6 +3,7 @@
 #include "qarpx/parallel/thread_pool.h"
 #include "qarpx/transpiler/decompositions.h"
 #include "qarpx/simulator/dense_kernel.h"
+#include "qarpx/simulator/diagonal_kernel.h"
 #include "qarpx/simulator/fusion.h"
 #include "qarpx/transpiler/fusion.h"
 
@@ -145,10 +146,6 @@ constexpr CTYPE H_MAT[4] = {
     {1.0 / std::numbers::sqrt2, 0.0}, { 1.0 / std::numbers::sqrt2, 0.0},
     {1.0 / std::numbers::sqrt2, 0.0}, {-1.0 / std::numbers::sqrt2, 0.0}
 };
-constexpr CTYPE S_MAT[4] = {
-    {1.0, 0.0}, {0.0, 0.0},
-    {0.0, 0.0}, {0.0, 1.0}
-};
 constexpr CTYPE SX_MAT[4] = {
     {0.5,  0.5}, {0.5, -0.5},
     {0.5, -0.5}, {0.5,  0.5}
@@ -199,20 +196,6 @@ inline std::array<CTYPE, 4> ry_matrix(double theta) {
     const double s = std::sin(theta / 2.0);
     return {{ {c, 0.0}, {-s, 0.0},
               {s, 0.0}, {c, 0.0} }};
-}
-
-// Rz(θ) = diag(e^{-iθ/2}, e^{+iθ/2})
-inline std::array<CTYPE, 4> rz_matrix(double theta) {
-    const double c = std::cos(theta / 2.0);
-    const double s = std::sin(theta / 2.0);
-    return {{ {c, -s}, {0.0, 0.0},
-              {0.0, 0.0}, {c, s} }};
-}
-
-// P(θ) = diag(1, e^{iθ})
-inline std::array<CTYPE, 4> p_matrix(double theta) {
-    return {{ {1.0, 0.0}, {0.0, 0.0},
-              {0.0, 0.0}, {std::cos(theta), std::sin(theta)} }};
 }
 
 // ── Trajectory detection ─────────────────────────────────────────────────────
@@ -418,12 +401,9 @@ void QarpSimulator::apply_command(const Command&        cmd,
         case GateType::CH:
             single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, H_MAT, s, d);
             break;
-        case GateType::CS:
-            single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, S_MAT, s, d);
-            break;
-        case GateType::CSdg:
-            single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, SDG_MAT, s, d);
-            break;
+        // Diagonal controlled gates: one multiply on the amplitudes they scale.
+        case GateType::CS:   apply_controlled_phase(q0, q1, {0.0, 1.0}, state, dim);  break;
+        case GateType::CSdg: apply_controlled_phase(q0, q1, {0.0, -1.0}, state, dim); break;
         case GateType::CSX:
             single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, SX_MAT, s, d);
             break;
@@ -443,13 +423,14 @@ void QarpSimulator::apply_command(const Command&        cmd,
             break;
         }
         case GateType::CRz: {
-            auto m = rz_matrix(param_val(cmd, 0));
-            single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, m.data(), s, d);
+            const double half = param_val(cmd, 0) / 2.0;
+            apply_controlled_diagonal(q0, q1, std::polar(1.0, -half), std::polar(1.0, half),
+                                      state, dim);
             break;
         }
         case GateType::CP: {
-            auto m = p_matrix(param_val(cmd, 0));
-            single_qubit_control_single_qubit_dense_matrix_gate(q0, 1, q1, m.data(), s, d);
+            const double theta = param_val(cmd, 0);
+            apply_controlled_phase(q0, q1, {std::cos(theta), std::sin(theta)}, state, dim);
             break;
         }
 
@@ -502,6 +483,10 @@ void QarpSimulator::apply_command(const Command&        cmd,
         case GateType::MCZ: {
             if (cmd.qubits.size() < 2)
                 throw std::runtime_error("MCZ requires ≥2 qubits");
+            if (cmd.qubits.size() == 2) {
+                CZ_gate(q0, q1, s, d);
+                break;
+            }
             const UINT n_ctrl = static_cast<UINT>(cmd.qubits.size() - 1);
             std::vector<UINT> controls(n_ctrl);
             std::vector<UINT> ctrl_vals(n_ctrl, 1);
@@ -576,6 +561,12 @@ void QarpSimulator::apply_command(const Command&        cmd,
                     (*cmd.unitary)(1,0), (*cmd.unitary)(1,1),
                 };
                 single_qubit_dense_matrix_gate(q0, mat, s, d);
+                break;
+            }
+            if (is_diagonal(*cmd.unitary)) {
+                std::complex<double> diag[std::size_t{1} << kMaxCustomQubits];
+                for (Eigen::Index l = 0; l < want; ++l) diag[l] = (*cmd.unitary)(l, l);
+                apply_diagonal_block(cmd.qubits.begin(), k, diag, state, dim);
                 break;
             }
             apply_dense_block(cmd.qubits.begin(), k, *cmd.unitary, state, dim);
@@ -990,7 +981,20 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
                                     int                          n_shots,
                                     std::optional<uint32_t>      seed,
                                     const std::optional<std::vector<std::complex<double>>>&
-                                                                 initial_state) const {
+                                                                 initial_state,
+                                    const PauliChannelTable*     pauli_channels) const {
+    if (pauli_channels)
+        pauli_channels->validate(commands, n_qubits);
+    return run_validated(commands, n_qubits, n_shots, seed, initial_state, pauli_channels);
+}
+
+SamplingResult QarpSimulator::run_validated(
+    const std::vector<Command>& commands,
+    int                          n_qubits,
+    int                          n_shots,
+    std::optional<uint32_t>      seed,
+    const std::optional<std::vector<std::complex<double>>>& initial_state,
+    const PauliChannelTable*     pauli_channels) const {
     // NOTE: a condition reading a cbit no Measure wrote is *defined* here —
     // the register is zero-initialised, so the condition reads false and the
     // guarded body is skipped.  The simulator deliberately does not reject it:
@@ -1004,6 +1008,15 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
     if (initial_state)
         validate_initial_state(*initial_state, dim, "run");
 
+    // An inactive table leaves the run exactly as without one.  Rows index
+    // the input list, which the trajectory path walks unfused from 0.
+    const PauliChannelTable* table =
+        (pauli_channels && pauli_channels->active()) ? pauli_channels : nullptr;
+    const bool stochastic = noise_active() || table != nullptr;
+    const auto rows = table ? table->rows() : std::span<const PauliChannelRow>{};
+    const auto row_offsets = table ? table->offsets(commands.size())
+                                   : std::vector<std::size_t>{};
+
     SamplingResult result;
     result.n_qubits = n_qubits;
     result.n_shots  = n_shots;
@@ -1014,7 +1027,7 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
     // out of each sampled outcome.  Active noise forces the per-shot
     // trajectory path below (stochastic noise can't be represented as a
     // single statevector).
-    if (!noise_active() && measurements_are_terminal(commands)) {
+    if (!stochastic && measurements_are_terminal(commands)) {
         // Inline statevector simulation: statevector() would reject recorded
         // Measure commands, but here they are provably terminal (and a no-op
         // for the state itself in apply_command).
@@ -1042,7 +1055,7 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
     // Run the unitary prefix once into shared_state; copy into a per-shot
     // buffer and run the suffix via apply_command_trajectory.  Each shot
     // gets a distinct RNG seeded from base_s + shot index for reproducibility.
-    const auto split_idx = noise_active() ? std::size_t{0}
+    const auto split_idx = stochastic ? std::size_t{0}
                                           : first_trajectory_index(commands);
     const auto fused_prefix = (split_idx > 0)
         ? fuse_for_dispatch(
@@ -1059,7 +1072,7 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
     // one channel application instead of one per source gate.  Correctness
     // first; a fusion-aware "barrier on differing noise channels" pass is a
     // separate optimisation.
-    const std::vector<Command> fused_suffix = noise_active()
+    const std::vector<Command> fused_suffix = stochastic
         ? std::vector<Command>(commands.begin() + split_idx, commands.end())
         : fuse_for_dispatch(
               std::vector<Command>(commands.begin() + split_idx, commands.end()), n_qubits);
@@ -1130,6 +1143,10 @@ SamplingResult QarpSimulator::run(const std::vector<Command>& commands,
                     cmd, shot_buf, static_cast<uint64_t>(dim), reg, rng);
                 if (applied) {
                     apply_post_gate_noise(cmd, shot_buf,
+                                          static_cast<uint64_t>(dim), rng);
+                    if (table)
+                        for (std::size_t k = row_offsets[i]; k < row_offsets[i + 1]; ++k)
+                            apply_channel(rows[k].channel, rows[k].qubits, shot_buf,
                                           static_cast<uint64_t>(dim), rng);
                 }
                 ++i;
@@ -1251,7 +1268,24 @@ QarpSimulator::batch_run(
     int                                                           n_qubits,
     int                                                           n_shots,
     const std::vector<std::unordered_map<std::string, double>>&  param_sets,
-    std::optional<uint32_t>                                       seed) const {
+    std::optional<uint32_t>                                       seed,
+    std::span<const PauliChannelTable>                            pauli_channels) const {
+    if (pauli_channels.size() > 1 && pauli_channels.size() != param_sets.size())
+        throw std::invalid_argument(
+            "QarpSimulator::batch_run: pauli_channels holds "
+            + std::to_string(pauli_channels.size()) + " tables for "
+            + std::to_string(param_sets.size())
+            + " parameter sets; pass [table] or one table per set");
+    // Substitution keeps every command's gate and qubits, so each table is
+    // validated once, before any set runs.
+    for (std::size_t i = 0; i < pauli_channels.size(); ++i) {
+        try {
+            pauli_channels[i].validate(commands, n_qubits);
+        } catch (const std::invalid_argument& e) {
+            if (pauli_channels.size() == 1) throw;
+            throw std::invalid_argument("set " + std::to_string(i) + ": " + e.what());
+        }
+    }
     std::vector<SamplingResult> results;
     results.reserve(param_sets.size());
     for (size_t i = 0; i < param_sets.size(); ++i) {
@@ -1261,7 +1295,10 @@ QarpSimulator::batch_run(
         auto s = seed.has_value()
             ? std::optional<uint32_t>(*seed + static_cast<uint32_t>(i))
             : std::optional<uint32_t>{};
-        results.push_back(run(concrete, n_qubits, n_shots, s));
+        const PauliChannelTable* table =
+            pauli_channels.empty() ? nullptr
+                                   : &pauli_channels[pauli_channels.size() == 1 ? 0 : i];
+        results.push_back(run_validated(concrete, n_qubits, n_shots, s, std::nullopt, table));
     }
     return results;
 }
