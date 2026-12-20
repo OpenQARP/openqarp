@@ -102,7 +102,7 @@ each primitive, flattens its circuits and calls the engine's hooks.
      - property
      - ``False`` when the engine cannot provide exact amplitudes.
    * - ``supported_consumes``, ``supports_initial_state``,
-       ``gradient_methods``
+       ``supports_cbit_readout``, ``gradient_methods``
      - class attributes
      - The capabilities the engine declares.  ``qarp`` reads these, never the
        engine's class.
@@ -259,6 +259,12 @@ Capabilities
 - ``supports_initial_state`` and ``_host_statevector_simulator`` enable
   primitives that seed the register and algorithms that read the
   statevector, such as ``QITE``.
+- ``supports_cbit_readout`` enables a ``Sampler`` that reads the classical
+  register (``measured_cbits``), such as the dynamic mode of ``IQPE``.  The
+  engine's sampled results then carry the end-of-shot register, also on a
+  circuit that measures, resets and reuses a qubit, as
+  ``QarpSimulator.run`` returns it and the ``qx.SamplingResult`` constructor
+  takes it (``n_cbits``, ``cbit_history``).
 - An engine that sets ``supports_initial_state`` seeds each circuit with
   ``prim.initial_state_at(n_qubits)``.  On a register wider than the block,
   such as a device, that pads the seed with |0⟩ on the extra qubits, where

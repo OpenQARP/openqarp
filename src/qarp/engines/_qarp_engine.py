@@ -162,6 +162,7 @@ class QarpEngine(Engine):
 
     supported_consumes = frozenset({Consumes.COUNTS, Consumes.AMPLITUDES})
     supports_initial_state = True
+    supports_cbit_readout = True
     gradient_methods = frozenset({"default", "adjoint", "parameter-shift", "finite-diff", "spsa"})
 
     def __init__(

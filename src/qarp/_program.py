@@ -11,6 +11,7 @@ construction.
 from __future__ import annotations
 
 import functools
+import math
 import os
 from dataclasses import dataclass
 from functools import lru_cache
@@ -35,6 +36,12 @@ K_DENSE = 8
 K_POWERS = 12
 # Widest table a permutation kernel (or a composition of them) may span.
 MAX_COMPOSE_QUBITS = 26
+# Deviation a permutation built from rounded gates shows anyway: one machine
+# epsilon per gate, times the gate's largest angle above 1 rad (an angle
+# carries its own relative rounding), never below 16 (3.6e-15, which covers
+# H·Z·H).
+_EPS = float(np.finfo(np.float64).eps)
+_MIN_ROUNDING_GATES = 16
 # Narrower registers always take the gate path: planning costs more than a
 # handful of 2^n sweeps saves there.
 MIN_QUBITS = 12
@@ -290,6 +297,15 @@ def _physical_gates(cmds) -> int:
     return sum(1 for c in cmds if _is_physical(c))
 
 
+def _rounding(cmds) -> float:
+    """The deviation from a permutation that rounding alone gives ``cmds``."""
+    units = 0.0
+    for c in cmds:
+        angles = (abs(p.value()) for p in c.params if p.is_concrete())
+        units += max(1.0, max(angles, default=0.0))
+    return max(_MIN_ROUNDING_GATES, units) * _EPS
+
+
 def _on_integers(cmds) -> bool:
     """The derivation evaluates ``cmds`` on integers, at any width: classical
     commands, and the ``H · MCZ · H`` that ``mcx`` emits."""
@@ -362,6 +378,24 @@ def _power(table: np.ndarray, count: int) -> np.ndarray:
     return result
 
 
+@dataclass
+class _Derived:
+    """What is known of one span's permutation table.  A table found at one
+    tolerance holds at every looser one, and a refusal at every tighter one."""
+
+    table: Optional[np.ndarray] = None
+    # Tightest tolerance the table was found at; 0 for a span on integers.
+    found_at: float = math.inf
+    # Loosest tolerance the span was refused at; inf for one on integers.
+    refused_at: float = -1.0
+    rounding: Optional[float] = None
+    derived: bool = False
+    on_integers: Optional[bool] = None
+
+    def settles(self, tolerance: float) -> bool:
+        return tolerance >= self.found_at or tolerance <= self.refused_at
+
+
 class _TrialAbort(Exception):
     """A trial reached a kernel that is neither a permutation nor classical gates."""
 
@@ -377,6 +411,9 @@ class _Planner:
         self._matrices: dict = {}
         self._below: dict[int, bool] = {}
         self._trial_depth = 0
+        # How many times the span being walked is applied: above 1 inside the
+        # copies of a refused repeat.
+        self._applied = 1
 
     def _declared(
         self, node, span: list, qmap: list[int], dagger: bool = False
@@ -396,8 +433,9 @@ class _Planner:
         table = np.ascontiguousarray(image, np.int64)
         return Permutation(tuple(qmap[: node.n_qubits]), _inverse(table) if dagger else table)
 
-    def _inner_permutation(self, inner) -> Optional[tuple[list[int], np.ndarray]]:
-        """``(qubits in inner's frame, table)`` for a controlled block's inner."""
+    def _inner_permutation(self, inner, count: int = 1) -> Optional[tuple[list[int], np.ndarray]]:
+        """``(qubits in inner's frame, table)`` for a controlled block's inner,
+        applied ``count`` times."""
         if _has_pending_subs(inner) or inner.n_qubits > MAX_COMPOSE_QUBITS:
             return None
         inner = _source(inner)
@@ -406,19 +444,21 @@ class _Planner:
         if declared is not None:
             return _placement(inner), declared.table
         local = list(range(inner.n_qubits))
-        found = self._table(commands, local)
+        found = self._table(commands, local, count)
         return None if found is None else (local, found.table)
 
-    def _controlled(self, node, qmap: list[int], dagger: bool = False) -> Optional[Permutation]:
+    def _controlled(
+        self, node, qmap: list[int], dagger: bool = False, count: int = 1
+    ) -> Optional[Permutation]:
         """A permutation inner lifted under its controls (§6.1), inverted
-        under a dagger."""
+        under a dagger, for ``count`` applications."""
         if not isinstance(node, qx.ControlledBlock) or _has_pending_subs(node):
             return None
         n_ctrl = node.num_controls
         state = node.ctrl_state
         if node.n_qubits > MAX_COMPOSE_QUBITS:
             return None
-        inner = self._inner_permutation(node.inner())
+        inner = self._inner_permutation(node.inner(), count)
         if inner is None:
             return None
         inner_qubits, inner_table = inner
@@ -430,15 +470,58 @@ class _Planner:
         local = list(range(n_ctrl)) + [n_ctrl + q for q in inner_qubits]
         return Permutation(tuple(qmap[q] for q in local), _inverse(table) if dagger else table)
 
-    def _table(self, span: list, touched: list[int]) -> Optional[Permutation]:
+    def _table(
+        self, span: list, touched: list[int], count: int = 1, floor: bool = True
+    ) -> Optional[Permutation]:
+        """``span`` as a table exact enough to be applied ``count`` times,
+        times ``_applied``."""
         if len(touched) > MAX_COMPOSE_QUBITS:
             return None
+        count *= self._applied
         # Keyed in the span's own frame: repeats placed elsewhere share a table.
         key = (qx._local_commands_digest(span, touched), len(touched))
-        if key not in self._tables:
-            self._tables[key] = qx._permutation_table(span, touched, K_DERIVE, self.max_work_log2)
-        table = self._tables[key]
-        return None if table is None else Permutation(tuple(touched), table)
+        known = self._tables.setdefault(key, _Derived())
+        # A snap errs by up to the tolerance per application, hence the
+        # division by the count; ``floor`` stops at the span's rounding, which
+        # a true permutation shows too, and never goes above base.
+        base = qx._PERMUTATION_TOLERANCE
+        try:
+            tolerance = base / count
+        except OverflowError:
+            tolerance = 0.0
+        tries = [tolerance]
+        if floor and count > 1:
+            if known.rounding is None:
+                known.rounding = _rounding(span)
+            lowest = min(base, known.rounding)
+            tolerance = max(tolerance, lowest)
+            # Tried at the floor first: a table found there serves every count.
+            tries = [lowest, tolerance] if lowest < tolerance else [tolerance]
+        if known.derived and known.on_integers is None and not known.settles(tolerance):
+            # A second tolerance for the same span.  One evaluated on integers
+            # never reads it: what was derived stands for all.
+            known.on_integers = _on_integers(span)
+            if known.on_integers:
+                known.found_at, known.refused_at = (
+                    (math.inf, math.inf) if known.table is None else (0.0, -1.0)
+                )
+        for at in tries:
+            if known.settles(tolerance):
+                break
+            if at <= known.refused_at:
+                continue
+            table = self._derive(span, touched, at)
+            known.derived = True
+            if table is None:
+                known.refused_at = at
+            else:
+                known.table, known.found_at = table, at
+        if known.table is None or tolerance < known.found_at:
+            return None
+        return Permutation(tuple(touched), known.table)
+
+    def _derive(self, span: list, touched: list[int], tolerance: float):
+        return qx._permutation_table(span, touched, K_DERIVE, self.max_work_log2, tolerance)
 
     def _dense(self, span: list, touched: list[int], n_gates: int) -> Optional[Dense]:
         # Fusion covers a span of its own width or less, merging it with its
@@ -607,34 +690,55 @@ class _Planner:
             step = (e - s) // count
             found = None
             if count > 1:
-                found = self._repeated(kid, self.commands[s : s + step], kid_map, count, dagger)
+                span = self.commands[s : s + step]
+                found = self._repeated(kid, span, kid_map, count, dagger)
                 if found is None and self._trial_depth:
                     raise _TrialAbort
             if found is not None:
                 self._emit(found)
+            elif count == 1:
+                self.walk(kid, s, e, kid_map, dagger)
             else:
-                for c in range(count):
-                    self.walk(kid, s + c * step, s + (c + 1) * step, kid_map, dagger)
+                self._copies(kid, s, step, kid_map, count, dagger)
             i += 1
 
+    def _copies(self, kid, s: int, step: int, kid_map: list[int], count: int, dagger: bool) -> None:
+        """``count`` copies of ``kid`` from ``s``, planned with ``_applied``
+        raised by the count, so no copy is snapped where the repeat was
+        refused.  Every copy is the same span, so the first one's kernels
+        stand for all of them."""
+        applied, self._applied = self._applied, self._applied * count
+        saved, self.kernels = self.kernels, []
+        try:
+            self.walk(kid, s, s + step, kid_map, dagger)
+        finally:
+            first, self.kernels = self.kernels, saved
+            self._applied = applied
+        for c in range(count):
+            for kernel in first:
+                if isinstance(kernel, Gates):
+                    kernel = Gates(kernel.start + c * step, kernel.end + c * step)
+                self._emit(kernel)
+
     def _single(
-        self, kid, span: list, qmap: list[int], dagger: bool = False
+        self, kid, span: list, qmap: list[int], dagger: bool = False, count: int = 1
     ) -> Optional[Permutation]:
         """One application of ``kid`` (``span``, in the root frame) as a
-        permutation from the sources ``walk`` tries, or None."""
+        permutation from the sources ``walk`` tries, exact enough to be
+        applied ``count`` times, or None."""
         found = self._declared(kid, span, qmap, dagger)
         if found is None:
-            found = self._controlled(kid, qmap, dagger)
+            found = self._controlled(kid, qmap, dagger, count)
         if found is None:
             touched = sorted({q for c in span for q in c.qubits})
-            found = self._table(span, touched) if touched else None
+            found = self._table(span, touched, count) if touched else None
         return found
 
     def _repeated(
         self, kid, span: list, qmap: list[int], count: int, dagger: bool = False
     ) -> Optional[Permutation]:
         """``count`` applications of a permutation ``kid`` as one table."""
-        found = self._single(kid, span, qmap, dagger)
+        found = self._single(kid, span, qmap, dagger, count)
         if found is None:
             return None
         return Permutation(found.qubits, _power(found.table, count))
@@ -686,7 +790,8 @@ class _Planner:
             return None
         m = len(key[1])
         # A permutation U composes into one gather through the per-child walk.
-        if self._table(commands, list(range(m))) is not None:
+        # No floor: a ControlledPowers kernel is exact where a snap is not.
+        if self._table(commands, list(range(m)), max(counts.values()), floor=False) is not None:
             return None
         # Per control one 2^m-wide pass, plus building U and its powers once.
         passes = len(counts) * (1 << m) + (len(commands) << (2 * m)) / (1 << self.n_qubits)

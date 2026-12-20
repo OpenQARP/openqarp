@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 import qarpx as qx
-from qarp import Consumes
+from qarp import EXACT, Consumes
 from qarp.devices import Device, NoiseModel, get_nearest_neighbour_architecture
 from qarp.engines import CudaqEngine, Engine, QarpEngine
 from qarp.errors import CapabilityError
@@ -132,6 +132,55 @@ class _IgnoresInitialState(MinimalEngine):
     supports_initial_state = True
 
 
+class _DropsCbits(MinimalEngine):
+    """Claims cbit readout but returns results without the register."""
+
+    supports_cbit_readout = True
+
+    def _simulate(self, commands, n_qubits, n_shots, seed):
+        result = super()._simulate(commands, n_qubits, n_shots, seed)
+        return qx.SamplingResult(result.counts, result.n_shots, result.n_qubits)
+
+
+class _ReversedCbits(MinimalEngine):
+    supports_cbit_readout = True
+
+    def _simulate(self, commands, n_qubits, n_shots, seed):
+        r = super()._simulate(commands, n_qubits, n_shots, seed)
+        if n_shots is EXACT or not r.n_cbits:
+            return r
+        return qx.SamplingResult(
+            r.counts,
+            r.n_shots,
+            r.n_qubits,
+            n_cbits=r.n_cbits,
+            cbit_history=[row[::-1] for row in r.cbit_history],
+        )
+
+
+class _SweepDropsCbits(MinimalEngine):
+    """Keeps the register in ``run()`` and loses it in a sweep."""
+
+    supports_cbit_readout = True
+
+    def __init__(self, seed=None, n_shots=10_000):
+        super().__init__(seed=seed, n_shots=n_shots)
+        self._sweeping = False
+
+    def _simulate(self, commands, n_qubits, n_shots, seed):
+        r = super()._simulate(commands, n_qubits, n_shots, seed)
+        if not self._sweeping or n_shots is EXACT:
+            return r
+        return qx.SamplingResult(r.counts, r.n_shots, r.n_qubits)
+
+    def _sweep(self, primitives, compiled_per_prim, param_sets, shots_override):
+        self._sweeping = True
+        try:
+            return super()._sweep(primitives, compiled_per_prim, param_sets, shots_override)
+        finally:
+            self._sweeping = False
+
+
 class _ReversedStatevector:
     def __init__(self):
         self._sim = qx.QarpSimulator()
@@ -221,6 +270,7 @@ class _LostSeed(MinimalEngine):
         (_SharedSetSeeds, "seeds"),
         (_IgnoresShotsOverride, "shapes"),
         (_IgnoresInitialState, "capabilities"),
+        (_DropsCbits, "capabilities"),
         (_MSBHostSimulator, "capabilities"),
     ],
 )
@@ -231,6 +281,19 @@ def test_fails_on_broken_engine(engine_cls, group):
     message = str(info.value)
     assert f"[{group}:" in message
     assert f"conventions §20: {_CLAUSES[group]}" in message
+
+
+@pytest.mark.parametrize("engine_cls", [_DropsCbits, _ReversedCbits, _SweepDropsCbits])
+def test_a_wrong_register_fails_the_cbit_readout(engine_cls):
+    with pytest.raises(AssertionError, match=r"\[capabilities: cbit readout\]"):
+        check_engine(engine_cls)
+
+
+def test_passes_on_a_third_party_engine_with_cbit_readout():
+    class _ReadsCbits(MinimalEngine):
+        supports_cbit_readout = True
+
+    assert "capabilities: cbit readout" not in check_engine(_ReadsCbits)
 
 
 def test_fails_under_python_dash_o():

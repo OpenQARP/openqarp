@@ -269,6 +269,57 @@ def test_undecomposable_gate_set_rejects_with_capability_error():
         eng.build([Sampler(ket=b, n_shots=50)])
 
 
+# ── classical-register readout ───────────────────────────────────────────
+
+
+def test_engine_without_cbit_readout_rejects_measured_cbits():
+    """``supports_cbit_readout`` is ``False`` on the base engine: a sampler
+    reading the classical register is rejected at ``build()`` (§14)."""
+    sampler = Sampler(ket=_mcm_ket(), n_shots=10, measured_cbits=[0])
+    with pytest.raises(CapabilityError, match="does not record it"):
+        _StubEngine().build([sampler])
+
+
+class _WithoutCbitField:
+    """A ``Runnable`` written before ``measured_cbits`` joined the protocol."""
+
+    def __init__(self, inner):
+        object.__setattr__(self, "_inner", inner)
+
+    def __getattr__(self, name):
+        if name == "measured_cbits":
+            raise AttributeError(name)
+        return getattr(self._inner, name)
+
+    def __setattr__(self, name, value):
+        setattr(self._inner, name, value)
+
+
+def test_a_runnable_without_the_cbit_field_builds_and_runs():
+    b = SimpleBlock(1)
+    b.x(0)
+    b.build()
+    eng = QarpEngine(seed=1)
+    eng.build([_WithoutCbitField(Sampler(ket=b, n_shots=10))])
+    assert dict(eng.run()[0]) == {(1,): 1.0}
+
+
+@pytest.mark.skipif(
+    not (getattr(qx, "CudaqSimulator", None) and qx.CudaqSimulator.available()),
+    reason="qarpx built without CUDA-Q support (QARP_WITH_CUDAQ=OFF)",
+)
+def test_cudaq_engine_rejects_measured_cbits():
+    from qarp.engines import CudaqEngine
+
+    b = SimpleBlock(1)
+    b.x(0)
+    b.measure(0, 0)
+    b.build()
+    sampler = Sampler(ket=b, n_shots=10, measured_cbits=[0])
+    with pytest.raises(CapabilityError, match="does not record it"):
+        CudaqEngine(target="qpp").build([sampler])
+
+
 # ── Declared capabilities (conventions §20) ───────────────────────────────
 
 

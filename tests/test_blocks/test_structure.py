@@ -23,6 +23,7 @@ from qarp.blocks import (
     ControlledBlock,
     DOSQPEBlock,
     HnBlock,
+    IQPERoundBlock,
     ModularMultiplicationBlock,
     QFTBlock,
     QPEBlock,
@@ -68,6 +69,15 @@ DECLARING: dict[type, list[Callable[[], qb.QarpBlock]]] = {
     DOSQPEBlock: [
         lambda: DOSQPEBlock(ComputationalBasisStateBlock([1]), _phase_u(), 3, 1, measure=False),
         lambda: DOSQPEBlock(ComputationalBasisStateBlock([1, 0]), _Asym(2), 3, 2, measure=False),
+    ],
+    # A non-zero correction, so the oracle checks where P sits and its sign.
+    IQPERoundBlock: [
+        lambda: IQPERoundBlock(
+            ComputationalBasisStateBlock([1]), _phase_u(), 8, 0.37, measure=False
+        ),
+        lambda: IQPERoundBlock(
+            ComputationalBasisStateBlock([0, 1]), _Asym(2), 4, -1.1, measure=False
+        ),
     ],
 }
 

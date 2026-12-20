@@ -251,8 +251,8 @@ class Engine(ABC):
     * ``_post_compile_check``, ``_pre_run``, ``_pre_dispatch_check``,
       ``_routed``, ``_host_statevector_simulator`` — optional, see each.
     * Capabilities: ``provides_amplitudes``, ``supported_consumes``,
-      ``supports_initial_state``, ``gradient_methods``,
-      ``resource_modeler()``.
+      ``supports_initial_state``, ``supports_cbit_readout``,
+      ``gradient_methods``, ``resource_modeler()``.
     * Called, never overridden: ``_circuit_seed``, ``_resolve_shots``,
       ``_reject_true_mcm``.  ``CompiledCircuit`` fields are read-only to an
       engine, and a third-party engine never sets ``program``.
@@ -269,6 +269,10 @@ class Engine(ABC):
     # amplitudes (primitive ``initial_state=``), and its host statevector
     # simulator takes ``initial_state=``.
     supports_initial_state: bool = False
+
+    # True iff results carry the end-of-shot classical register
+    # (``SamplingResult.cbit_history``), which ``measured_cbits`` reads.
+    supports_cbit_readout: bool = False
 
     _seed: Optional[int]
     _primitives: list[Runnable]
@@ -751,7 +755,7 @@ class Engine(ABC):
         ):
             raise CapabilityError(
                 f"{type(prim).__name__} declares supports_exact=False (no "
-                "meaningful ∞-shot limit); run it with a finite n_shots."
+                "exact readout); run it with a finite n_shots."
             )
         if self._needs_amplitudes(prim, shots_override) and not self.provides_amplitudes:
             raise CapabilityError(
@@ -773,6 +777,13 @@ class Engine(ABC):
                 f"{type(self).__name__} cannot seed its register: it does not "
                 "set supports_initial_state.  Use an engine that does, or encode "
                 "the state as gates (SynthesizedStateBlock)."
+            )
+        if getattr(prim, "measured_cbits", None) is not None and not self.supports_cbit_readout:
+            raise CapabilityError(
+                f"{type(prim).__name__} reads the classical register "
+                f"(measured_cbits), but {type(self).__name__} does not record it: "
+                "it does not set supports_cbit_readout.  Use an engine that does, "
+                "or read qubits with measured_qubits instead."
             )
 
     def _noise_model_active(self) -> bool:
