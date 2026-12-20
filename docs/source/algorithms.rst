@@ -124,6 +124,29 @@ key tuple, not physical qubits.
     dist.hellinger_fidelity(exact)   # (sum sqrt(p q))**2, qiskit's definition
     exact.sample(1000, seed=0)       # a 1000-shot draw from the exact distribution
 
+Every measurement writes its outcome to a cbit of the classical register; a qubit that is measured, reset and reused
+no longer holds that outcome.  :code:`measured_cbits` reads the register instead of the qubits: the result is the
+distribution of the end-of-shot register on those cbits, key position :math:`i` holding :code:`measured_cbits[i]`.  It
+cannot be combined with :code:`measured_qubits`, needs finite shots, and needs an engine with
+:code:`supports_cbit_readout` (:code:`QarpEngine` in tree); other engines raise :code:`CapabilityError` at build.
+
+.. code-block:: python
+
+    from qarp.algorithms import Sampler
+    from qarp.blocks import SimpleBlock
+    from qarp.engines import QarpEngine
+
+    circuit = SimpleBlock(1, name="reuse")
+    circuit.x(0)
+    circuit.measure(0, 0)  # writes 1 to cbit 0
+    circuit.reset(0)       # the qubit is |0> again; cbit 0 keeps its value
+    circuit.measure(0, 1)  # writes 0 to cbit 1
+
+    sampler = Sampler(ket=circuit, n_shots=100, measured_cbits=[0, 1])
+    engine = QarpEngine(seed=0)
+    engine.build([sampler])
+    engine.run()[0]        # SamplingDistribution({(1, 0): 1.0})
+
 StateVector
 ^^^^^^^^^^^^
 While statevector simulation is not exactly an algorithm, it does fit the concept of ``PrimitiveAlgorithm`` described before,
@@ -1170,6 +1193,88 @@ reconstruction with the best data-fit score.
 Here the estimator correctly identifies the dominant fourfold-degenerate line, but some nearby or weak lines are
 shifted, split, or merged. This is expected for a dense nine-line spectrum reconstructed from only 32 noisy phase
 bins; fitted output should not be treated as an exact eigenspectrum.
+
+.. _iqpe-section:
+
+Iterative Quantum Phase Estimation (IQPE)
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Iterative phase estimation reads the same :math:`m` bits as QPE with a single ancilla instead of an ancilla register,
+one bit per round, and replaces the inverse QFT by single-qubit phase corrections computed from the bits already read
+(Kitaev, arXiv:quant-ph/9511026; Dobšíček *et al.*, Phys. Rev. A 76, 030306(R) (2007)).  With
+:math:`U|\psi\rangle = e^{2\pi i\phi}|\psi\rangle`, round :math:`r = 0, \dots, m-1` applies the controlled :math:`U`
+:math:`2^{m-1-r}` times and reads bit :math:`b_r` of the label :math:`y = \sum_r b_r 2^r`, least significant bit
+first, after the phase gate :math:`P(\omega_r)`, :math:`\omega_r = -\pi\, y_{<r} / 2^r`, removes the bits already
+read.  The estimate is :math:`y / 2^m`.  The circuit needs :math:`n + 1` qubits for an :math:`n`-qubit unitary, where
+QPE needs :math:`n + m`.
+
+:code:`IQPE` runs it in one of two ways.
+
+- **Classical loop** (the default).  Each round is its own circuit, built in :code:`run()` from the outcomes of the
+  rounds before it, and its bit is the majority vote over that round's shots.  :code:`n_shots` is per round, so a run
+  takes :math:`m \cdot n_\mathrm{shots}` shots; an odd :code:`n_shots` avoids tied votes, and a wrong vote in an early
+  round corrupts every later bit.  It runs on every engine and supports :code:`n_shots=qarp.EXACT`, under which an
+  eigenstate gives the grid point nearest :math:`\phi`.  It reads at most 52 bits, the precision of a float64 phase.
+  :code:`run()` rebuilds the engine every round, so build any other algorithm sharing the engine after it.  Many bits
+  stay cheap only where each controlled power runs as one kernel: a :code:`QarpEngine` without a device, with
+  :code:`structured` on, a bound unitary on at most 12 qubits (see *Structured execution* on the configuration page).
+  Each round's kernel squares the unitary's :math:`2^n \times 2^n` matrix once per bit of its power, about
+  :math:`m^2/2` squarings in a run, each costing :math:`8^n`: negligible up to about 8 qubits, seconds to tens of
+  seconds at 10 to 12, where a run of a dozen bits is faster with :code:`structured=False`.  Elsewhere the power is built gate by gate, and the cost doubles with every bit; a wider
+  unitary within its rounding of a permutation is snapped to it instead, so a phase within that rounding reads as 0.
+- **Dynamic circuit** (:code:`dynamic=True`).  One :code:`IQPEBlock`: the ancilla is measured into a cbit, reset and
+  reused, and each correction is a phase gate conditioned on an earlier cbit.  Every shot is a complete run, and the
+  shot distribution over labels is that of textbook QPE (the semiclassical inverse QFT of Griffiths and Niu, Phys. Rev.
+  Lett. 76, 3228 (1996)); the estimate is the most frequent label.  It needs finite shots and an engine with
+  :code:`supports_cbit_readout` (:code:`QarpEngine` in tree).  Every shot replays the circuit after its first measurement, about
+  :math:`n_\mathrm{shots}\,(2^{m-1} - 1)` controlled-:math:`U` applications beyond the first round.  The circuit holds
+  :math:`2^m - 1` controlled applications, so it is limited to 20 bits.  :code:`run()` raises if another algorithm has
+  been built on the engine since :code:`build()`.
+
+The two ways differ on a probe that is not an eigenstate.  The dynamic circuit collapses the system register as it
+goes, so each shot reads one eigenphase with its overlap weight, as QPE does.  The classical loop prepares the probe
+afresh every round, so each bit is a vote over the overlap-weighted eigenphases, and a mixture can give an estimate
+far from every one of them: use it with an eigenstate, or a probe that overlaps one dominantly.
+
+.. note::
+
+    As for QPE, the unitary must be phase-exact: under control its global phase becomes a relative phase and shifts
+    the estimate.
+
+.. code-block:: python
+
+    import numpy as np
+
+    from qarp.algorithms import IQPE, Sampler
+    from qarp.blocks import ComputationalBasisStateBlock, SimpleBlock
+    from qarp.engines import QarpEngine
+
+    # U = P(2 pi phi) has eigenphase phi on |1>.
+    phi = 0.3
+    unitary = SimpleBlock(1, name="U")
+    unitary.p(0, 2 * np.pi * phi)
+    eigenstate = ComputationalBasisStateBlock([1])
+
+    # Classical loop: four rounds of 200 shots each.
+    loop = IQPE(
+        eigenstate, unitary, n_bits=4, primitive=Sampler(n_shots=200), engine=QarpEngine(seed=0)
+    ).build()
+    loop.run()                   # 0.3125, the grid point nearest 0.3
+    loop.bits                    # (1, 0, 1, 0): the label 5, least significant bit first
+    loop.round_probabilities     # about (0.905, 0.024, 0.994, 0.002) up to shot noise
+
+    # Dynamic circuit: one circuit of 2000 shots, each a complete run.
+    dynamic = IQPE(
+        eigenstate,
+        unitary,
+        n_bits=4,
+        dynamic=True,
+        primitive=Sampler(n_shots=2000),
+        engine=QarpEngine(seed=0),
+    ).build()
+    dynamic.run()                # 0.3125
+    dynamic.distribution         # the QPE label distribution, keyed by LSB-first 4-bit tuples
+    dynamic.result_probability   # about 0.87
 
 
 .. _mmqcels-section:

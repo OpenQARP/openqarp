@@ -9,6 +9,48 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ### Added
 
+- `qarp.algorithms.IQPE`, iterative phase estimation: `n_bits` bits of an
+  eigenphase on one ancilla, one bit per round, the inverse QFT replaced by
+  phase corrections from the bits already read.  By default it runs a
+  classical loop of one circuit per round, each bit the majority vote over
+  that round's shots, on every engine and under `n_shots=qarp.EXACT`;
+  `dynamic=True` runs one circuit that measures, resets and reuses the
+  ancilla with classically conditioned corrections, whose shot distribution
+  is that of textbook QPE.  See `examples/algorithms/composite/mwe_iqpe.ipynb`.
+- `qarp.blocks.IQPERoundBlock`, one round of the classical loop, and
+  `qarp.blocks.IQPEBlock`, the whole dynamic circuit.
+- `Sampler(measured_cbits=...)` reads the end-of-shot classical register
+  instead of qubits, so a measured-then-reset qubit can be read.  Finite
+  shots only, and only on an engine that records the register:
+  `Engine.supports_cbit_readout`, `True` on `QarpEngine`; other engines raise
+  `CapabilityError` at build.
+- `qarp.engines.OqtopusEngine`, the first remote engine: it runs
+  counts-consuming primitives on an OQTOPUS device through sampling jobs.
+  It compiles every circuit for the device itself, to the `x, sx, rz, cx`
+  basis and the directed coupling map of the service's `device_info`, and
+  submits one OpenQASM 3 program per circuit with server-side transpilation
+  switched off; counts come back in logical qubit order.  `Sampler`,
+  `PauliAveraging`, VQE and the parameter-shift, finite-difference and SPSA
+  gradients work unchanged, and `batch_run` submits every job of a sweep
+  before waiting once, so a parameter-shift gradient is one round trip.
+  What a remote device cannot do raises `CapabilityError` before any job is
+  submitted, and `mitigation_info` is forwarded to the service's readout
+  mitigation.  See the *OqtopusEngine — remote execution* section of the
+  engines page and `examples/engines/mwe_oqtopus.ipynb`.
+- `qarp.engines.RemoteOqtopusTransport`, the default transport, over the
+  `oqtopus-client` SDK that the new `oqtopus` extra installs
+  (`pip install "openqarp[oqtopus]"`), which keeps polling through rate
+  limiting, server errors and lost connections until the engine's `timeout`;
+  `LocalOqtopusTransport`, which runs
+  the same programs on the local simulator with no extra and no credential;
+  and the `OqtopusTransport` protocol both implement.
+- `qarp.devices.device_from_oqtopus`: a `Device` from the service's
+  `device_info`.
+- `qarp.errors.RemoteJobError`, raised for a job the service fails or
+  cancels, carrying `job_id`, `status` and the service message.
+- The `sx_rz` rebase target, `{X, SX, Rz, CX}`: `qx.sx_rz_gateset()` and the
+  `"sx_rz"` rule set, which rewrites every other single-qubit gate as an
+  `Rz·SX·Rz` sandwich with its exact global phase.
 - The extension contract (conventions §20): what a package outside this
   repository may build on, and how core treats it.  The `Engine` hooks a
   third-party engine implements keep their underscored names and are
@@ -43,6 +85,11 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ### Changed
 
+- The `qarpx` ABI is 20.  An editable checkout reinstalls after pulling,
+  or `import qarp` refuses the old build.
+- `qarp.engines.Runnable` gains the member `measured_cbits`.  Engines read it
+  with `getattr`, so a class written without it still builds and runs; a
+  static check against the protocol asks for the attribute.
 - Structured execution plans the children of a span wider than 10 qubits
   before deriving the span's own permutation table, and keeps them when they
   plan to permutations and classical gates.  Classical gates between
@@ -75,6 +122,27 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ### Fixed
 
+- Controlled powers lost normalisation at large exponents.  The kernel built
+  `U^(2^b)` by repeated squaring, which doubles the departure from unitarity
+  at each step: probabilities summed to 1.00002 at exponent 2^40, 1.02 at
+  2^50 and grew without bound beyond.  Every eighth square is now projected
+  back onto the unitaries, so a power's departure from unitarity no longer
+  grows with the exponent: it stays of the order of 2^8 times that of `U`
+  itself.
+- A block within `1e-10` of a permutation ran as that permutation even when
+  repeated: a near-identity `U` raised to a large power lost a phase that
+  the power makes large.  A span applied `count` times must now hold within
+  `1e-10` divided by the count to run as a permutation, but not below its
+  own rounding (one machine epsilon per gate, times the gate's angle above
+  1 rad, at least 16), nor above `1e-10`; a repeat that does not is walked
+  copy by copy under the same bound.  A controlled `U` repeated as a ladder
+  must hold within `1e-10` divided by its largest power, with no floor,
+  else it runs as a controlled-powers kernel.  A coupling of `1e-14` or
+  less no longer escapes these bounds: `Rx(θ)` below `2e-14` rad kept its
+  angle out of every power.  The count is that of a declared `Repeat`, not
+  under a dagger.  QPE over a `U` built from rounded gates, such as
+  Clifford+T Toffolis, is slower for it from 15 to 18 ancillas on, where its
+  ladder no longer runs as a permutation.
 - Circuit plots of hybrid programs.  `plot()` raised `ValueError` for a block
   with a gate or a reset after a measurement, or with a qubit measured
   twice, and drew every measurement in the last column.  Measurements are

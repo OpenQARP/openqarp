@@ -13,6 +13,7 @@ from .adapt_vqe import AdaptVQE
 from .adapt_vqd import AdaptVQD
 
 from .qpe import QPE
+from .iqpe import IQPE
 from .dos_qpe import DOSQPE
 
 from .qaoa import QAOA

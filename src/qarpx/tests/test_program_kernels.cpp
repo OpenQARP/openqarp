@@ -199,6 +199,47 @@ TEST(ProgramKernels, ControlledPowersShareSquaresAcrossExponents) {
     EXPECT_LT(max_diff(QarpSimulator().program_statevector(p, n, psi), expected), 1e-10);
 }
 
+TEST(ProgramKernels, ControlledPowersStayUnitaryAtLargeExponents) {
+    // A unitary keeps a normalised state normalised at any exponent.
+    const int n = 4;
+    const std::vector<uint32_t> targets = {1, 2};
+    const Mat V = random_unitary(2, 41);
+    for (int k : {20, 40, 50, 60, 63}) {
+        const auto psi = random_state(n, 40 + static_cast<uint32_t>(k));
+        Program p;
+        p.add_controlled_powers({0}, {uint64_t{1} << k}, targets, V);
+        const auto out = QarpSimulator().program_statevector(p, n, psi);
+        double norm = 0.0;
+        for (const auto& a : out) norm += std::norm(a);
+        EXPECT_NEAR(norm, 1.0, kTol) << "exponent 2^" << k;
+    }
+}
+
+TEST(ProgramKernels, PermutationTableHonoursItsTolerance) {
+    // P(1e-12) is within the default tolerance of the identity, not within 1e-13;
+    // H·Z·H is X up to rounding, well within both.
+    const std::vector<Command> near_identity = {Command(GateType::P, 0u, Param(1e-12))};
+    EXPECT_TRUE(permutation_table(near_identity, {0}, 1, 64).has_value());
+    EXPECT_FALSE(permutation_table(near_identity, {0}, 1, 64, 1e-13).has_value());
+    const std::vector<Command> hzh = {Command(GateType::H, 0u), Command(GateType::Z, 0u),
+                                      Command(GateType::H, 0u)};
+    const auto t = permutation_table(hzh, {0}, 1, 64, 1e-13);
+    ASSERT_TRUE(t.has_value());
+    EXPECT_EQ(*t, (std::vector<uint64_t>{1, 0}));
+}
+
+TEST(ProgramKernels, PermutationTableChecksSmallCouplingsAgainstItsTolerance) {
+    // Rx(1.9e-14) couples |0> and |1> by 9.5e-15: within the default tolerance
+    // of the identity, not within 1e-18, although the entry is below 1e-14.
+    const std::vector<Command> tiny = {Command(GateType::Rx, 0u, Param(1.9e-14))};
+    EXPECT_TRUE(permutation_table(tiny, {0}, 1, 64).has_value());
+    EXPECT_FALSE(permutation_table(tiny, {0}, 1, 64, 1e-18).has_value());
+    // 1000 of them leave the identity by 9.5e-12 in all: no table at 1e-12.
+    const std::vector<Command> many(1000, tiny[0]);
+    EXPECT_TRUE(permutation_table(many, {0}, 1, 64).has_value());
+    EXPECT_FALSE(permutation_table(many, {0}, 1, 64, 1e-12).has_value());
+}
+
 TEST(ProgramKernels, InvalidKernelsAreRejectedOnInsertion) {
     Program p;
     EXPECT_THROW(p.add_permutation({0, 1}, {0, 0, 1, 2}), std::invalid_argument);

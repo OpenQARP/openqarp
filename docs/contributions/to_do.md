@@ -71,6 +71,17 @@ a `0.x` minor with whatever else breaks then.
 
 ## Additive, no window needed
 
+- **Block interface for remote engines.**  Next up; it gets its own plan.
+  `OqtopusEngine` flattens every block to OpenQASM 3 with its values bound,
+  one program per parameter set, so the service never sees symbols or
+  structure and a parameter-shift gradient resubmits the same circuit for
+  every shift.  Sending the block itself needs a stable, versioned format
+  for blocks, symbols included: `SimpleBlock`, `QFTBlock` and `qx.Param`
+  cannot be pickled, and OpenQASM 3 keeps symbols but not structure.  The
+  receiving side needs OpenQARP installed, and its shape is still to be
+  settled with the OQTOPUS developers: a job type of its own, or a generated
+  script in their server-side execution container (`oqtopus_plan.md`, Out of
+  scope).
 - **`py.typed` for `qarp`.**  The wheel ships no `src/qarp/py.typed`, so an
   extension's own mypy treats `qarp` as untyped and checks nothing against
   it; `qarpx` already ships its stub as `qarpx-stubs`.  Add the marker, check
@@ -108,16 +119,69 @@ a `0.x` minor with whatever else breaks then.
   build unchanged at 0.374 s; a C++ loop might close the 0.09 s a comparator
   declaration costs there.  Start at `_program.merged` and
   `Program::add_permutation` (`planning_gate_perf_plan.md`, Phase 2).
+- **Rounding to a permutation as the user's choice.**  Structured execution
+  runs a span within `1e-10` of a permutation as that permutation, and holds
+  a declared `Repeat` to `1e-10 / count` (§14).  A repeat that fails the
+  bound runs copy by copy as gates: exact, but the block is built in full and
+  the cost grows with the count, where one table costs nothing.  1000 `Rx`
+  of 1.9e-14 rad repeated 2^20 times are about 10^9 gates; as one table they
+  are off by 1e-5.  A ladder's `U` is held to `1e-10` over its largest
+  power with no allowance for rounding, so that a phase of `2^-52` survives:
+  a `U` of Clifford+T Toffolis, 1e-14 from its permutation, then runs as
+  `ControlledPowers` from 15 to 18 ancillas on, and a 9-qubit QPE with 16
+  takes 8.7 s where one table took 1.1 s.  The planner cannot tell a rounded
+  permutation from a `U` that carries a phase that small; the user can.  The
+  user has no say and gets no notice: the tolerance is a constant, the
+  planner picks silently, and the rule differs by path (a declared repeat, a
+  ladder, a repeat under a dagger and equal children wired one by one each
+  have their own).  Wanted: one rule for every path, a setting for the
+  tolerance or for rounding on request (an engine argument and a `QARP_*`
+  variable, as `structured` has), and a notice when a refused repeat makes a
+  build large.  It edits §14, so it needs a plan.  Start at
+  `_Planner._table`, `_Planner._copies` and `_Planner._ladder` in
+  `src/qarp/_program.py`.
+- **A repeat the planner cannot count is rounded copy by copy.**  The bound
+  `1e-10 / count` holds only where the planner reads a count from a declared
+  `Repeat` (§14).  Two repeats have none, so each copy is planned alone and
+  snapped at `1e-10`, and the error grows with the number of copies.  Under
+  a dagger: `_Planner._parts` reads no `structure()` declaration there, so
+  the dagger of a block that declares a `Repeat` is walked child by child.
+  Equal children wired one by one: `_Planner._children` gives every child a
+  count of 1, and nothing says the children are the same block.  Three
+  `Rx(3.2e-11)` as one step, 4096 copies on 13 qubits beside a permutation:
+  the declared repeat matches the gate path exactly, its dagger and the
+  same copies as plain children are both off by 1.8e-7.  Wanted: read a
+  declaration under a dagger as its parts reversed and daggered, and count a
+  run of children that are one block (same source and placement, as
+  `_ladder` already does for a controlled `U`), so both pass through
+  `_copies`.  The first lifts a §14 sentence, so it belongs in the plan of
+  the entry above.  Start at `_Planner._parts` and `_Planner._children` in
+  `src/qarp/_program.py`.
+- **A composing block drops the placement of the blocks it is given.**  A
+  block that places its arguments itself overwrites their `target_qubits`:
+  `QPEBlock`, `IQPERoundBlock` and `IQPEBlock` put the probe on the qubits
+  after the ancillas whatever `state.target_qubits` says, while the unitary,
+  wrapped in a `ControlledBlock`, keeps its own.  With `state` and `unitary`
+  both on `target_qubits=[1, 0]`, `X` and `P(π/2)` on local qubit 0, the
+  eigenphase is 0.25 and `QPE` and `IQPE` both return 0.0, without an error;
+  with the default placement both return 0.25.  `BlockEncodingBlock`,
+  `QubitizationBlock`, `SelectBlock` and `HadamardTestBlock` reassign
+  `target_qubits` in the same way.  One rule for all of them: honour the
+  argument's own placement, or raise for one that is not the default.
+  Until then the docs of each should say that the block places its
+  arguments.  Start at `_placed_state` in
+  `src/qarp/blocks/_primitives/iqpe_block.py` and the `target_qubits`
+  assignments in `qpe_block.py`.
 - **A `CHANGELOG.md` line in the PR checklist.**  Nothing asks a PR for its
   `[Unreleased]` entry: `CONTRIBUTING.md` and the PR template do not mention
   the changelog, so a feature can merge without one and the release PR
   writes it by hand.  Add an author checkbox to both paths of
   `.github/PULL_REQUEST_TEMPLATE.md`, struck through for a PR with no
   user-visible change.
-- **Plan text on the plan-only branches.**  `pauli_engine_plan.md` names an
-  ABI bump 8 → 9 and `oqtopus_plan.md` 15 → 16; the counter is 17.  Both
-  name paths under `qarp/` and `cpp/libqarpx/`; the trees are `src/qarp/`
-  and `src/qarpx/`.  Fix when each branch rebases.
+- **Plan text on the plan-only branch.**  `pauli_engine_plan.md` names an
+  ABI bump 8 → 9; the counter is 20.  It names paths under `qarp/` and
+  `cpp/libqarpx/`; the trees are `src/qarp/` and `src/qarpx/`.  Fix when
+  the branch rebases.
 - **Installation docs traps, from a clean-clone walk-through.**  "Checking it
   worked" runs `pytest` after a plain `pip install .`, which installs no
   pytest, and sends C++ tests to `bootstrap_qarpx.py --with-tests`, which
@@ -128,6 +192,32 @@ a `0.x` minor with whatever else breaks then.
   the backend silently rebuilds serial.  `build_docs.sh` says one intersphinx
   warning remains; the build shows nineteen duplicate-description warnings
   for `SamplingDistribution`, documented twice on `docs/api/qarp.rst`.
+- **`OqtopusEngine` checks the device basis at construction.**  The
+  transport's `get_device` serves the topology JSON only and
+  `device_from_oqtopus` assumes `x, sx, rz, cx`, so a device with another
+  basis fails the job at the gateway, after queuing.  The cloud record's
+  `basis_gates` is maintained by hand and is not authoritative; the OQTOPUS
+  developers plan to have the gateway publish its supported gates.  Once it
+  does, widen `get_device` to carry that list, have `LocalOqtopusTransport`
+  serve the `sx_rz` set by default, and raise `CapabilityError` when the
+  four are not all present.  Start at `src/qarp/engines/_oqtopus/_transport.py`
+  and `src/qarp/devices/_oqtopus.py`.
+- **`OqtopusEngine` checks the device's shot limit before submitting.**
+  The gateway reports `max_shots` but nothing enforces it, and the cloud
+  device record does not carry it, so an `n_shots` above the device's limit
+  queues and may fail at runtime.  The OQTOPUS developers can add the field
+  and submit-time validation.  Once the record carries it, have
+  `get_device` pass it through and raise `CapabilityError` at `build` when a
+  primitive's resolved shots exceed it; no fixed cap, the limit varies by
+  device.  Start at `src/qarp/engines/_oqtopus/_transport.py` (`oqtopus_plan.md`
+  open item 8).
+- **Refuse readers of the per-shot register on a counts-only engine.**
+  `CuttingPrimitive` and the QPD path read `cbit_history`, which
+  `OqtopusEngine` leaves empty, and raise `RuntimeError` at `run`, after the
+  job has run.  Add `requires_cbit_history` on the two primitives and
+  `provides_cbit_history` on engines, checked in `Engine.build` next to the
+  `requires_noiseless` check in `src/qarp/engines/_engine.py`; the engines
+  package cannot name the primitives (`test_layering.py`).
 - **`QARP_BLAS_THREADS` default on bare metal.**  The `limit` default
   and the pool's standing as opt-in rest on WSL2 timings, where OpenBLAS
   at 12 threads is slow on its own.  Repeat the Threads measurements of

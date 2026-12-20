@@ -332,10 +332,18 @@ the leftmost factor is applied first.
   matrix; a multi-qubit or matrixless `Custom` cannot be re-opened and raises.
 
 Per-target tables extend this: the Clifford+T+Rz set adds `Rx → H·Rz·H` and `Ry → Sdg·H·Rz·H·S`
-(`clifford_t_rz_decompositions`), since it carries `Rz` as its only rotation.
+(`clifford_t_rz_decompositions`), since it carries `Rz` as its only rotation.  The `sx_rz` set
+(`{X, SX, Rz, CX}`, the OpenQASM 3 basis of IBM-style and OQTOPUS gateways) overrides every other
+single-qubit gate with an `Rz·SX·Rz` sandwich plus its exact `GPhase` (`sx_rz_decompositions`):
+`H → Rz(π/2)·SX·Rz(π/2)·GPhase(π/4)`, `Rx(θ) → Rz(π/2)·SX·Rz(θ+π)·SX·Rz(π/2)·GPhase(π/2)`,
+`Ry(θ) → SX·Rz(θ+π)·SX·Rz(π)·GPhase(π/2)`, `U(θ, φ, λ) → Rz(λ)·SX·Rz(θ+π)·SX·Rz(φ+π)·GPhase((φ+λ+π)/2)`,
+`Z → Rz(π)·GPhase(π/2)`, `Y → Rz(π)·X·GPhase(π)`, and `S`, `Sdg`, `T`, `Tdg` as the `Rz` of their
+angle with the matching `GPhase`.  Two-qubit gates cascade through the built-in table (`CZ → H·CX·H`
+reaches the `H` override).
 
 **Per-target rules travel with the target.** A `GateSet` carries a `rules` tag (`""` = built-in
-table only, `"clifford_t_rz"` = the Rz-only overrides); `Transpiler(gs)` seeds its table from
+table only, `"clifford_t_rz"` = the Rz-only overrides, `"sx_rz"` = the `Rz·SX·Rz` overrides);
+`Transpiler(gs)` seeds its table from
 `decompositions_for(gs)`, so `Transpiler(clifford_t_rz_gateset())`, `Block.optimize(target_gateset=
 clifford_t_rz_gateset())` and a `Device(gate_set=clifford_t_rz_gateset())` all lower `Rx`/`Ry` with no separate
 install call. Derived sets keep the tag (`routable_subset`); a rename does not affect it;
@@ -345,9 +353,10 @@ circuits already inside it, and rules may be registered after construction (`reg
 decomposition`, also bound to Python) — but a failing `transpile()` names every unreachable gate
 of the target, not only the one it hit.
 
-`H` is the one gate whose phase-exact lowering lives outside the built-in table: every built-in
-target carries `H`, so its only consumer is the multi-control basis
-(`decompose_h_phase_correct` in `controlled_block.cpp`, §6.2).
+`H` has no rule in the built-in table, since every built-in target carries it; its phase-exact
+lowerings live in `decompositions.cpp` beside the per-target tables: `decompose_h_phase_correct`
+(`Rz(π)·Ry(π/2)·GPhase(π/2)`), consumed by the multi-control basis in `controlled_block.cpp` (§6.2),
+and `decompose_h_sx_rz` for the `sx_rz` target.
 
 `U` and `CU` are the only general single-qubit forms in the IR (§2.5, §3.1); controlling a
 `U` produces `CU(θ, φ, λ, γ=0)` (`controlled_block.cpp`).
@@ -566,14 +575,14 @@ above.
   as a sequence of parts — a block placed in the declaring block's frame by its own
   `target_qubits`, or `qarp.blocks.Repeat(block, count)` — and must do so before `build()`,
   building only the parts.  The override promises that the parts in order are the block's
-  gate stream; `QPEBlock` and `DOSQPEBlock` declare theirs and add their children from the
-  same list.  Structured execution (§14) lowers a declaration without the block's gate stream
-  and plans a built block from it in place of its children.  An unbuilt block's declaration
-  is trusted as lowered; a built block's is checked against its gates (the parts' placed
-  streams, a `Repeat` that many times, digest like the block's span in its own frame) and
-  ignored when it differs or names an unbuilt part.  Every overriding class is registered in
-  `tests/test_blocks/test_structure.py`, whose completeness guard fails on an unregistered
-  one, and is checked there against its `unitary_matrix()`.
+  gate stream; `QPEBlock`, `DOSQPEBlock` and `IQPERoundBlock` declare theirs and add their
+  children from the same list.  Structured execution (§14) lowers a declaration without the
+  block's gate stream and plans a built block from it in place of its children.  An unbuilt
+  block's declaration is trusted as lowered; a built block's is checked against its gates
+  (the parts' placed streams, a `Repeat` that many times, digest like the block's span in
+  its own frame) and ignored when it differs or names an unbuilt part.  Every overriding
+  class is registered in `tests/test_blocks/test_structure.py`, whose completeness guard
+  fails on an unregistered one, and is checked there against its `unitary_matrix()`.
 
 ## 14. Engine, device & execution conventions
 
@@ -631,10 +640,13 @@ How circuits run.
 - **One result contract.** `QarpSimulator` and `CudaqSimulator` both return the
   same `SamplingResult` (`run` / `batch_run` / `statevector`); sampler keys are LSB bitstrings
   (§1).  `Sampler` (and `PostSelection.apply`) return a `qarp.SamplingDistribution`: a
-  read-only mapping from LSB-first bit tuples over the measured qubits to probabilities,
-  iterating in ascending order of the packed integer `Σ_i b_i·2^i`, with the aligned read-only
-  arrays `outcomes` (those integers) and `probabilities` for bulk access; mid-circuit measurement adds `n_cbits` and `cbit_history` (`[n_shots][n_cbits]`,
-  end-of-shot register).  `qx.SamplingResult(counts, n_shots, n_qubits, *, n_cbits=0,
+  read-only mapping from LSB-first bit tuples over the measured qubits, or, with
+  `measured_cbits`, over those bits of the end-of-shot classical register (key position `i`
+  is cbit `measured_cbits[i]`; `Reset` never writes a cbit; finite shots only, on an engine
+  with `supports_cbit_readout`), to probabilities, iterating in ascending order of the packed
+  integer `Σ_i b_i·2^i`, with the aligned read-only arrays `outcomes` (those integers) and
+  `probabilities` for bulk access; mid-circuit measurement adds `n_cbits` and `cbit_history`
+  (`[n_shots][n_cbits]`, end-of-shot register).  `qx.SamplingResult(counts, n_shots, n_qubits, *, n_cbits=0,
   cbit_history=())` builds a result in Python, so an engine written in Python returns this
   contract too.  It raises `ValueError` for `n_shots < 1`, `n_qubits` outside `0..64`, a
   negative key or one with bits at or above `n_qubits`, a negative count or one above
@@ -648,8 +660,22 @@ How circuits run.
   `Sampler`/`StateVector` (seeds the ket; `CapabilityError` on an engine without
   `supports_initial_state`, and when the router placed the register).
 - **Engine / primitive names.** The primitive surfaces are `Sampler` and `PrimitiveAlgorithm`;
-  the in-tree engines are `QarpEngine` and `CudaqEngine`.  A third-party engine follows the
-  extension contract (§20).
+  the in-tree engines are `QarpEngine`, `CudaqEngine` and `OqtopusEngine`.  A third-party
+  engine follows the extension contract (§20).
+- **Remote engines.** `OqtopusEngine` is the first.  A remote engine takes no `seed`
+  (hardware randomness is not seedable) and no `device=` (the device is fetched from the
+  service, `device_from_oqtopus`), declares `provides_amplitudes = False` and
+  `supports_initial_state = False` so the shared validation refuses amplitudes, `EXACT`
+  readout and injected states, compiles for the device itself (server-side transpilation
+  off) and spells out end-of-circuit measurement on the routed register: terminal
+  `Measure`s are lifted out before routing and re-laid on the final physical wire of
+  their logical qubit (measure-all for a measurement-free circuit), so the service's
+  classical-register counts come back keyed by logical qubit and are wrapped through the
+  `SamplingResult` constructor with no reindex.  It raises `RemoteJobError`
+  (`qarp.errors`, a `RuntimeError`, never `CapabilityError`) for a job the service
+  failed or cancelled, and cancels every outstanding job of a call on the way out of a
+  failed submit or `wait`.  It depends on a transport protocol only; the credential-free
+  `LocalOqtopusTransport` is public API and the test double.
 - **CUDA-Q is build-gated.** Off unless `QARP_WITH_CUDAQ=ON`; CPU-only builds compile a throwing
   stub with `available()==false`. Backend + precision are chosen by the `CUDAQ_DEFAULT_SIMULATOR`
   env var (read once per process), not `cudaq::set_target`.
@@ -661,8 +687,9 @@ How circuits run.
   `CapabilityError`. The column factory uses the same gate and
   `montecarlo_available()` probe, including for consumers outside MC.
 - **`CapabilityError` is the engine-capability exception.** An engine that cannot honor a
-  request (true mid-circuit measurement, `initial_state`, `n_shots=EXACT`, device
-  capacity / routing / rebase failures at compile, an undeclared gradient method, …) raises
+  request (true mid-circuit measurement, `initial_state`, classical-register readout,
+  `n_shots=EXACT`, device capacity / routing / rebase failures at compile, an undeclared
+  gradient method, …) raises
   `qarp.errors.CapabilityError` — never a bare `ValueError` / `RuntimeError` /
   `NotImplementedError` — so callers handle every capability failure with one except clause
   and can fall back programmatically.
@@ -743,8 +770,24 @@ How circuits run.
   themselves) are enumerated and tracked, every other command is sliced at their value, and
   the at most 10 remaining qubits are simulated, accepted only when every column is a basis
   state with amplitude 1, both within `1e-10` (phase included, EQ-2) — a span closer than
-  that to a permutation runs as the exact permutation; a `Dense` kernel; its children, where a run
-  of the same single-controlled `C-U` becomes one `ControlledPowers` kernel; else `Gates`.
+  that to a permutation runs as the exact permutation; a `Dense` kernel; its children, where
+  a run of the same single-controlled `C-U` becomes one `ControlledPowers` kernel; else
+  `Gates`.  A span applied `count` times, as a repeat lowered to one table or as a copy of
+  a repeat that was not, must hold within `1e-10 / count`, but never below its own rounding,
+  which a permutation built from rounded gates shows too (one machine epsilon per gate,
+  times the gate's largest angle above 1 rad, at least 16 epsilons, 3.6e-15), nor above
+  `1e-10`.  A repeat refused as one table is walked copy by copy under the same bound.  A
+  ladder's `U` must hold within `1e-10 / count` for its largest power, with no floor, else
+  it runs as `ControlledPowers`, or copy by copy where that kernel would not pay.  When a
+  gate's qubits are classified, a matrix entry coupling two basis states reads as zero at
+  `1e-14` or below, and at the tolerance divided by the span's gate count or below, so the
+  couplings left out stay within the tolerance.  The `count` is read from a declared
+  `Repeat`: equal children wired one by one, and a declared repeat under a dagger, are
+  planned child by child, each at `1e-10`.  `ControlledPowers` keeps a power's departure
+  from unitarity from growing with the exponent: it stays of the order of 2^8 times that of
+  `U` itself.  The bounds cost speed for a `U` built from rounded gates that sits further
+  from its permutation than they allow: a QPE ladder over Clifford+T Toffolis runs as
+  `ControlledPowers` from 15 to 18 ancillas on, depending on `U`.
   A daggered node is walked as its children in reverse with each span daggered: a declared
   `classical_action` and a lifted controlled inner give their inverse tables, a ladder's `U`
   is the daggered inner stream, and a `structure()` declaration is not read under a dagger.
@@ -818,7 +861,10 @@ How circuits run.
 - **SDK integrations are optional and lazy.** qiskit, pytket, pennylane, and qulacs are
   interop adapters only — emit/absorb pairs behind the `integrations` extra
   (`to_qiskit()` / `PytketAbsorber` / …), imported inside the call, so `import qarp` pulls
-  none of them and core code paths (blocks, transpiler, engines) never route through an SDK.
+  none of them and core code paths (blocks, transpiler, local engines) never route through
+  an SDK.  The one exception is a *cloud client* SDK behind a remote engine: `oqtopus-client`
+  (the `oqtopus` extra) is imported inside `RemoteOqtopusTransport`'s constructor, never at
+  module scope, and never by blocks, the transpiler or a local engine.
 - **Import name** is `qarpx`, conventionally `import qarpx as qx`.
 - **The qarpx ABI counter moves with the bindings.** Any commit that changes a binding
   signature, enum, or class shape bumps `QARPX_ABI_VERSION`
@@ -1197,6 +1243,7 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
   | `provides_amplitudes` | property | `True` | `False` for an engine that cannot provide exact amplitudes, noisy or sampling-only.  While true, the engine serves `n_shots=EXACT`. |
   | `supported_consumes` | class attribute | `frozenset({COUNTS})` | The `Consumes` members the engine handles. |
   | `supports_initial_state` | class attribute | `False` | Primitives carrying `initial_state` (§14).  The engine seeds each circuit with `prim.initial_state_at(n_qubits)`, which pads the seed with \|0⟩ on qubits above the block; `prim.initial_state` itself is the block's width only. |
+  | `supports_cbit_readout` | class attribute | `False` | Samplers reading `measured_cbits` (§14).  The engine's sampled results carry the end-of-shot classical register (`n_cbits`, `cbit_history`) in the block's cbit order, including on a circuit that measures, resets and reuses a qubit. |
   | `gradient_methods` | class attribute | `frozenset()` | Registry names.  Parameter shift, finite differences and SPSA run through `_sweep`; adjoint also needs `_adjoint_gradients` and amplitudes.  `"default"` resolves to `"adjoint"` when eligible, else to `"parameter-shift"`, which must then be declared. |
   | `resource_modeler()` | optional | `None` | §19. |
   | `_circuit_seed(ordinal)` | call, do not override | prime stride (§14) | The per-circuit seed. |
@@ -1210,9 +1257,10 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
   `CHANGELOG.md` under *Changed*, prefixed "Extension contract:", and the signature test in
   `tests/test_engines/test_extension_contract.py` fails until its pinned table is edited.
 - **`qarp` dispatches on declared capabilities, never on an engine's class.**  The
-  capabilities are `supports_initial_state`, `provides_amplitudes`, `supported_consumes`,
-  `gradient_methods`, `_routed()`, `_host_statevector_simulator` and `resource_modeler()`.
-  `_resident_simulator` stays internal, and its base raises `CapabilityError`.
+  capabilities are `supports_initial_state`, `supports_cbit_readout`, `provides_amplitudes`,
+  `supported_consumes`, `gradient_methods`, `_routed()`, `_host_statevector_simulator` and
+  `resource_modeler()`.  `_resident_simulator` stays internal, and its base raises
+  `CapabilityError`.
 - **An engine handles only the `Consumes` members it declares.**  `_validate_primitive`
   rejects any other with `CapabilityError`, and a new member is opt-in.
 - **An engine that cannot provide exact amplitudes, noisy or sampling-only, reports

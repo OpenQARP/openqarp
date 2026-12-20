@@ -91,15 +91,21 @@ void apply_permutation(const PermutationKernel&            k,
 void apply_controlled_powers(const ControlledPowersKernel&        k,
                              std::vector<std::complex<double>>&   state);
 
+/// A derived column is a basis state when its amplitude is within this of 1
+/// and every other entry within it of 0 (§14): the kernel then applies the
+/// exact permutation, so a span closer than this to one is snapped to it.
+inline constexpr double kPermutationTolerance = 1e-10;
+
 /// The permutation `commands` apply to basis states of `qubits`, exact
-/// including phase (within 1e-10), or nullopt: classical gates evaluate on
-/// integers at any width; otherwise at most `max_rest` qubits may change and
-/// the work must stay within 2^`max_work_log2` · |commands|.
+/// including phase (within `tolerance`), or nullopt: classical gates evaluate
+/// on integers at any width; otherwise at most `max_rest` qubits may change
+/// and the work must stay within 2^`max_work_log2` · |commands|.
 [[nodiscard]] std::optional<std::vector<uint64_t>> permutation_table(
     const std::vector<Command>&  commands,
     const std::vector<uint32_t>& qubits,
     uint32_t                     max_rest,
-    uint32_t                     max_work_log2);
+    uint32_t                     max_work_log2,
+    double                       tolerance = kPermutationTolerance);
 
 namespace detail {
 
@@ -112,8 +118,9 @@ namespace detail {
     std::size_t                 k,
     uint32_t                    max_rest,
     uint32_t                    max_work_log2,
-    uint64_t*                   work = nullptr,
-    unsigned                    team = 0);
+    uint64_t*                   work      = nullptr,
+    unsigned                    team      = 0,
+    double                      tolerance = kPermutationTolerance);
 
 }  // namespace detail
 

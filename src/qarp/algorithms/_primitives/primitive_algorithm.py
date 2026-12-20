@@ -52,10 +52,11 @@ class PrimitiveAlgorithm(ABC):
       statistics (the default); ``Consumes.AMPLITUDES`` — estimator
       contracts simulator statevectors directly, and engines dispatch
       to ``run_from_amplitudes(compiled_circuits)`` instead of sampling.
-    - ``supports_exact``: ``True`` iff the protocol has a meaningful ∞-shot
-      limit.  Consulted only for COUNTS consumers (an AMPLITUDES
-      primitive is always exact); ``False`` for inherently stochastic
-      protocols (CuttingPrimitive).
+    - ``supports_exact``: ``True`` iff the protocol has an exact readout
+      (``n_shots=qarp.EXACT``).  Consulted only for COUNTS consumers (an
+      AMPLITUDES primitive is always exact); ``False`` for inherently
+      stochastic protocols (CuttingPrimitive) and for a ``Sampler`` reading
+      the classical register.
     - ``supports_backprop_gradient``: ``True`` iff the primitive is eligible for
       the engine's adjoint backprop gradient path (``Engine.run_gradient``).
       Default ``False`` — sampling primitives use the parameter-shift
@@ -94,6 +95,10 @@ class PrimitiveAlgorithm(ABC):
     # seed would silently corrupt them.
     initial_state: Any = None
     accepts_initial_state: bool = False
+    # Classical-register readout — class-level None so engines can read the
+    # field on every primitive; rejected in ``Engine._validate_primitive``
+    # unless the engine sets ``supports_cbit_readout``.
+    measured_cbits: Optional[list[int]] = None
 
     def __init__(
         self,

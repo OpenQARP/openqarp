@@ -17,14 +17,14 @@ from qarp.engines import Runnable
 ENGINES_DIR = Path(__file__).resolve().parents[2] / "src" / "qarp" / "engines"
 
 _ALGO_IMPORT = re.compile(
-    r"^\s*(?:from|import)\s+(?:qarp\.algorithms|\.\.algorithms)", re.MULTILINE
+    r"^\s*(?:from|import)\s+(?:qarp\.algorithms|\.{2,}algorithms)", re.MULTILINE
 )
 
 
 def test_engines_do_not_import_algorithms():
     offenders = [
         f"{path.name}: {match.group(0).strip()}"
-        for path in sorted(ENGINES_DIR.glob("*.py"))
+        for path in sorted(ENGINES_DIR.rglob("*.py"))
         for match in _ALGO_IMPORT.finditer(path.read_text())
     ]
     assert not offenders, f"qarp.engines must not import qarp.algorithms: {offenders}"
