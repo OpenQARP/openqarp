@@ -5,16 +5,22 @@ because that is what regresses when someone adds a module-scope import; the
 wall-clock bound is a ``bench`` row, machine-dependent by nature.
 """
 
+import importlib.util
 import subprocess
 import sys
 import textwrap
 import time
+from pathlib import Path
 
 import pytest
+
+import qarp
 
 # Optional extras and heavy core submodules that nothing in the import graph
 # of ``qarp.algorithms`` needs before first use.
 DEFERRED = ("hypernetx", "quimb", "cvxpy", "matplotlib.pyplot", "scipy.stats")
+
+_REPO = Path(__file__).resolve().parents[1]
 
 
 def _loaded_after(statement: str, modules: tuple[str, ...] = DEFERRED) -> list[str]:
@@ -30,6 +36,7 @@ def _loaded_after(statement: str, modules: tuple[str, ...] = DEFERRED) -> list[s
         check=True,
         capture_output=True,
         text=True,
+        cwd=_REPO,  # `tests` is importable from the repository root only
         env={"SKBUILD_EDITABLE_VERBOSE": "0", "PATH": __import__("os").environ["PATH"]},
     )
     return [m for m in out.stdout.strip().split(",") if m]
@@ -52,6 +59,31 @@ def test_import_qarp_leaves_the_testing_kit_out():
     not load it, and it loads the algorithms only when a check runs."""
     assert _loaded_after("import qarp", ("qarp.testing",)) == []
     assert _loaded_after("import qarp.testing", ("qarp.algorithms",)) == []
+
+
+def test_core_never_loads_the_toolkits():
+    """Conventions §15, seen at run time: every public core package loads and
+    the layer does not."""
+    core = [
+        f"qarp.{name}"
+        for name in qarp.__all__
+        if name != "toolkits" and importlib.util.find_spec(f"qarp.{name}") is not None
+    ]
+    assert "qarp.blocks" in core
+    assert _loaded_after(f"import {', '.join(core)}", ("qarp.toolkits",)) == []
+
+
+def test_import_toolkits_loads_no_toolkit():
+    import qarp.toolkits
+
+    toolkits = tuple(f"qarp.toolkits.{name}" for name in qarp.toolkits.__all__)
+    assert _loaded_after("import qarp.toolkits", toolkits) == []
+
+
+def test_shared_test_modules_do_not_load_the_toolkits():
+    """A toolkit import at module scope there would load it in every session."""
+    statement = "import tests.conftest, tests.strategies"
+    assert _loaded_after(statement, ("qarp.toolkits",)) == []
 
 
 def test_lazy_names_load_their_dependency_on_first_use():

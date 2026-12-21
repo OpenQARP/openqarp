@@ -1,4 +1,4 @@
-"""Gate narrative docs (``docs/source/*.rst``) against the live API.
+"""Gate narrative docs (``docs/source/**/*.rst``) against the live API.
 
 Sphinx never parses code inside ``code-block::`` directives, so a page citing
 a deleted symbol builds green.  This module owns rst parsing (:func:`extract_blocks`)

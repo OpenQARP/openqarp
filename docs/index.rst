@@ -42,6 +42,7 @@ core runs them.
    source/utils
    source/plotting
    source/configuration
+   source/toolkits
    source/extensions
 
    source/api
