@@ -272,7 +272,8 @@ condition is drawn in time order.
   on several bits. Gates of an else arm carry the negated condition, ``c0=0`` or
   ``not(c0=1, c1=0)``.
 * With boxes kept (``decompose_boxes=False``), a boxed sub-block names the bits its
-  measurements write, and a boxed ``ConditionalBlock`` its condition: ``c0=1``,
+  measurements write when a later condition reads one of them, and a boxed
+  ``ConditionalBlock`` its condition: ``c0=1``,
   ``c0=1 / else`` when it has both arms, and the negated ``c0=0`` when it has only an
   else arm.
 * A measurement drawn where it happens takes a gate index and can be queried like a gate

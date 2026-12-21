@@ -227,8 +227,9 @@ class StateVector(PrimitiveAlgorithm):
                 overlap.
             ket: The quantum state block to measure / project.
             initial_state: Optional LSB-indexed amplitudes seeding the **ket**
-                register instead of ``|0…0⟩`` (length ``2**n_qubits`` at
-                simulate width, unit norm within ``1e-10`` — ``ValueError``
+                register instead of ``|0…0⟩`` (length ``2**ket.n_qubits``, the
+                extra qubits of a wider operator in |0⟩, or ``2**n_qubits`` at
+                simulate width; unit norm within ``1e-10`` — ``ValueError``
                 at run otherwise).  ``bra`` circuits stay ``|0…0⟩``-rooted.
                 Needs an engine with ``supports_initial_state``; others raise
                 ``CapabilityError`` at build.  Mutable between runs.

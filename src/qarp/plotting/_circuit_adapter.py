@@ -421,7 +421,12 @@ class CircuitAdapter:
         wrapped: List = []
         cbit_offset = 0
         for child in composite.children():
-            stream = list(child.flatten())
+            # A ControlledBlock refuses to flatten an inner it cannot control
+            # (a Measure, a Reset); it is still drawn as its box.
+            try:
+                stream = list(child.flatten())
+            except RuntimeError:
+                stream = []
             shift = 0
             if getattr(child, "target_cbits", None) is None and child.n_cbits > 0:
                 shift = cbit_offset

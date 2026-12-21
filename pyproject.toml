@@ -377,6 +377,14 @@ before-all = "dnf install -y boost-devel"
 select = "*-manylinux_aarch64"
 environment = { CMAKE_BUILD_PARALLEL_LEVEL = "3" }
 
+# Homebrew ships no x86_64 bottles, so `brew install boost ccache` builds both
+# and their dependencies (llvm among them) from source, past the job's time
+# limit.  The CMake fallback downloads the pinned Boost headers; no ccache.
+[[tool.cibuildwheel.overrides]]
+select = "*-macosx_x86_64"
+before-all = ""
+config-settings = {}
+
 [tool.cibuildwheel.macos]
 archs = ["native"]                           # macos-15 → arm64, macos-15-intel → x86_64
 # 13.3 is the floor: Apple's libc++ gates floating-point std::to_chars

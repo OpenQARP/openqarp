@@ -447,6 +447,24 @@ def test_barrier_takes_registers_and_single_qubits_as_one_barrier():
     assert _absorb("qubit[2] a; qubit[2] b;\nbarrier a, b[1];\n")[0] == ["Barrier [q0, q1, q3]"]
 
 
+def test_a_barrier_without_operands_round_trips():
+    """The emitter writes a qubit-less barrier as ``barrier ;``, which OpenQASM 3
+    allows; it reads back as the same qubit-less barrier."""
+    fence = qx.Command()
+    fence.gate = qx.GateType.Barrier
+    block = SimpleBlock(2)
+    block.set_commands([qx.Command(qx.GateType.H, 0), fence, qx.Command(qx.GateType.CX, 0, 1)])
+    commands, n_qubits, _, _ = qx.QASM3Absorber().absorb(_qasm3_emit(block))
+    assert n_qubits == 2
+    assert [c.gate for c in commands] == [qx.GateType.H, qx.GateType.Barrier, qx.GateType.CX]
+    assert list(commands[1].qubits) == []
+
+
+def test_a_barrier_with_a_trailing_comma_is_an_error():
+    with pytest.raises(RuntimeError, match="expected register name, got ';'"):
+        _absorb("qubit[2] q;\nbarrier q[0], ;\n")
+
+
 def test_whole_register_program_runs(absorber):
     """The absorbed block samples like the program reads: a Bell pair measured
     register to register gives 00 and 11 only, each about half the time."""

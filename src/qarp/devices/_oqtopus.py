@@ -14,8 +14,7 @@ def device_from_oqtopus(info: Mapping[str, Any]) -> qx.Device:
     ids.  The gate set is ``sx_rz_gateset()`` and every coupling is a
     directed edge, which is what a QPU gateway reports.
 
-    The register index is taken to be ``id``, not ``physical_id``; a QPU
-    gateway has not confirmed this yet (the plan's open item 1).
+    The register index is taken to be ``id``, not ``physical_id``.
 
     Raises:
         ValueError: a qubit id outside ``range(len(qubits))`` or a coupling

@@ -327,6 +327,58 @@ def test_initial_state_at_leaves_a_wrong_length_for_the_simulator():
     assert prim.initial_state_at(2).size == 3
 
 
+def test_initial_state_at_leaves_a_seed_narrower_than_the_block():
+    """A 1-qubit seed on a 2-qubit block is a wrong length, not a narrow block."""
+    prim = Sampler(ket=_h0_block(2), initial_state=np.array([1.0, 0.0]))
+    assert prim.initial_state_at(3).size == 2
+
+
+def test_a_seed_narrower_than_the_block_is_rejected_at_run():
+    """The register is the block's own width: only the simulator's length check
+    stands between a short seed and a silently wrong distribution."""
+    engine = QarpEngine(seed=1)
+    engine.build(
+        [Sampler(ket=_h0_block(3), n_shots=qarp.EXACT, initial_state=np.array([0, 0, 1.0, 0]))]
+    )
+    with pytest.raises(ValueError):
+        engine.run()
+
+
+def test_a_runnable_without_initial_state_at_runs_unpadded():
+    """A Runnable written against the 0.2.0 protocol has no ``initial_state_at``;
+    the engine reads ``initial_state`` itself, as it did then."""
+
+    class _Delegating:
+        def __init__(self, inner):
+            object.__setattr__(self, "_inner", inner)
+
+        def __getattr__(self, name):
+            if name == "initial_state_at":
+                raise AttributeError(name)
+            return getattr(self._inner, name)
+
+        def __setattr__(self, name, value):
+            setattr(self._inner, name, value)
+
+        def build(self):
+            self._inner.build()
+            return self
+
+        def run(self, results):
+            return self._inner.run(results)
+
+    psi = np.array([0, 1.0 + 0j])  # |1⟩, so X gives |0⟩ with certainty
+    block = SimpleBlock(1)
+    block.x(0)
+    for seed in (None, psi):
+        prim = _Delegating(Sampler(ket=block, n_shots=qarp.EXACT, initial_state=seed))
+        assert not hasattr(prim, "initial_state_at")
+        engine = QarpEngine(seed=1)
+        engine.build([prim])
+        expected = (1,) if seed is None else (0,)
+        assert dict(engine.run()[0]) == {expected: 1.0}
+
+
 def test_sampler_exact_on_a_device_wider_than_the_block():
     """Ry(θ)|1⟩ = −sin(θ/2)|0⟩ + cos(θ/2)|1⟩ (analytic)."""
     theta = 0.9

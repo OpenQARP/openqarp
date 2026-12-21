@@ -124,15 +124,16 @@ class PrimitiveAlgorithm(ABC):
     def initial_state_at(self, n_qubits: int) -> Optional[np.ndarray]:
         """``initial_state`` as complex128 amplitudes over ``n_qubits``, or None.
 
-        A register wider than the seed (a device, or an operator wider than the
-        ket) starts its extra, higher qubits in |0⟩.  Any other length mismatch
-        reaches the simulator unchanged, which rejects it.
+        A seed of the ket's own width, on a wider register (a device, or an
+        operator wider than the ket), starts the extra, higher qubits in |0⟩.
+        Any other length reaches the simulator unchanged, which rejects it.
         """
         if self.initial_state is None:
             return None
         psi = np.ascontiguousarray(self.initial_state, dtype=np.complex128)
         dim = 1 << n_qubits
-        if psi.ndim != 1 or psi.size >= dim or psi.size & (psi.size - 1):
+        width = getattr(self.ket, "n_qubits", None)
+        if psi.ndim != 1 or psi.size >= dim or not isinstance(width, int) or psi.size != 1 << width:
             return psi
         padded = np.zeros(dim, dtype=np.complex128)
         padded[: psi.size] = psi
