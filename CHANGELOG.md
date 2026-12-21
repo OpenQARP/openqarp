@@ -169,10 +169,15 @@ All notable changes to OpenQARP are recorded here. The format follows
   a CX of qubit 0 with itself), an undeclared register was accepted, and a
   bit register not called `c` was rejected.  Registers now take flat indices
   in declaration order, as in `from_qasm2`, and an undeclared register, a
-  register declared twice or an index past its register is an error.
+  register declared twice, a register named like a standard gate or an index
+  past its register is an error.
 - `SimpleBlock.from_qasm3` accepts `c = measure q;`, `reset q;` and
   `barrier q;` on whole registers.  A gate on a whole register (`h q;`) is
   still rejected, now with a message that says so.
+- `SimpleBlock.from_qasm3` read a condition comparing a bit with an integer
+  other than 0 or 1 as a comparison with 1: `if (c[0] == 2)` ran its body
+  whenever `c[0]` was 1, though a bit never equals 2.  Such a condition is
+  now an error.
 
 ## [0.2.0] - 2026-11-13
 

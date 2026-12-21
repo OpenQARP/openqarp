@@ -329,9 +329,25 @@ def test_registers_may_have_any_name():
     [
         ("qubit[2] q;\nh foo[1];\n", "undeclared qubit register 'foo'"),
         ("qubit[2] q;\nif (m[0] == 1) { x q[0]; }\n", "undeclared bit register 'm'"),
+        ("qubit[1] q;\nm[0] = measure q[0];\n", "undeclared bit register 'm'"),
+        ("qubit[1] q;\nm = measure q;\n", "undeclared bit register 'm'"),
+        ("qubit[1] q; bit[1] c;\nq[0] = measure q[0];\n", "'q' is a qubit register"),
         ("qubit[2] q; bit[2] q;\n", "register 'q' declared twice"),
         ("qubit[2] q;\nh q;\n", "register 'q' used where a single qubit is required"),
         ("qubit[3] q; bit[2] c;\nc = measure q;\n", r"measure operand sizes differ \(3 vs 2\)"),
+        ("qubit[1] q; bit[1] p;\n", "register name 'p' is a standard gate or keyword"),
+        ("qubit[1] h;\n", "register name 'h' is a standard gate or keyword"),
+        ("qubit[1] measure;\n", "register name 'measure' is a standard gate or keyword"),
+        ("qubit[4294967296] q;\n", "takes the qubit count past 4294967295"),
+        (
+            "qubit[4294967295] a; qubit[1] b;\n",
+            "register 'b' of size 1 takes the qubit count past 4294967295",
+        ),
+        ("bit[2147483648] a; bit[2147483648] b;\n", "register 'b' .* takes the bit count past"),
+        (
+            "qubit[1] q; bit[1] c;\nif (c[0] == 2) { x q[0]; }\n",
+            "a bit compares with 0, 1, true or false, got 2",
+        ),
     ],
 )
 def test_register_misuse_is_named(body, message):
@@ -346,6 +362,24 @@ def test_an_index_past_its_register_does_not_reach_the_next_one():
         _absorb("qubit[2] a; qubit[2] b;\nx a[2];\n")
 
 
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        ("qubit[2] q;\nx q[4294967296];\n", "index 4294967296 out of range for register 'q'"),
+        ("qubit[2] q;\nx q[4294967297];\n", "index 4294967297 out of range for register 'q'"),
+        ("qubit[1] q; bit[1] c;\nc[3] = measure q[0];\n", "index 3 out of range for register 'c'"),
+        (
+            "qubit[1] q; bit[2] c;\nc[4294967297] = measure q[0];\n",
+            "index 4294967297 out of range for register 'c'",
+        ),
+    ],
+)
+def test_an_index_past_its_register_is_refused_however_large(body, message):
+    """An index of 2^32 or more must not wrap round onto a low bit."""
+    with pytest.raises(IndexError, match=message):
+        _absorb(body)
+
+
 def test_whole_register_measure_pairs_bits_in_order():
     assert _absorb("qubit[3] q; bit[3] c;\nc = measure q;\n")[0] == [
         "Measure [q0] -> [c0]",
@@ -358,13 +392,39 @@ def test_whole_register_reset_resets_every_qubit():
     assert _absorb("qubit[2] q;\nreset q;\n")[0] == ["Reset [q0]", "Reset [q1]"]
 
 
+def test_whole_register_forms_start_at_the_register_not_at_zero():
+    """``b`` is qubits 2 and 3, ``n`` is bits 1 and 2."""
+    body = "qubit[2] a; qubit[2] b; bit[1] m; bit[2] n;\nn = measure b;\nreset b;\nbarrier b;\n"
+    assert _absorb(body) == (
+        [
+            "Measure [q2] -> [c1]",
+            "Measure [q3] -> [c2]",
+            "Reset [q2]",
+            "Reset [q3]",
+            "Barrier [q2, q3]",
+        ],
+        4,
+        3,
+    )
+
+
+def test_from_qasm3_concatenates_registers():
+    block = SimpleBlock.from_qasm3(
+        'OPENQASM 3.0;\ninclude "stdgates.inc";\nqubit[1] a; qubit[2] b; bit[1] m; bit[1] n;\n'
+        "cx a[0], b[1];\nn[0] = measure b[1];\n"
+    )
+    block.build()
+    assert (block.n_qubits, block.n_cbits) == (3, 2)
+    assert [str(c) for c in block.flatten()] == ["CX [q0, q2]", "Measure [q2] -> [c1]"]
+
+
 def test_barrier_takes_registers_and_single_qubits_as_one_barrier():
     assert _absorb("qubit[2] a; qubit[2] b;\nbarrier a, b[1];\n")[0] == ["Barrier [q0, q1, q3]"]
 
 
 def test_whole_register_program_runs(absorber):
     """The absorbed block samples like the program reads: a Bell pair measured
-    register to register gives 00 and 11 only."""
+    register to register gives 00 and 11 only, each about half the time."""
     from qarp.algorithms import Sampler
     from qarp.engines import QarpEngine
 
@@ -377,3 +437,5 @@ def test_whole_register_program_runs(absorber):
     engine.build([Sampler(ket=block, n_shots=200)])
     distribution = engine.run()[0]
     assert distribution[(0, 0)] + distribution[(1, 1)] == pytest.approx(1.0)
+    # 200 shots of p = 1/2: a standard deviation of 0.035, so 0.3 is 5.7 of them.
+    assert 0.3 < distribution[(0, 0)] < 0.7

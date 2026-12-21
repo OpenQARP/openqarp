@@ -15,15 +15,16 @@ namespace qarpx {
 /// forms other writers use:
 ///   - ``OPENQASM 3.0;`` + ``include "stdgates.inc";`` header (ignored)
 ///   - ``qubit[N] q;`` quantum registers and ``bit[M] c;`` classical
-///     registers, under any names; several registers concatenate in
-///     declaration order into the flat qubit / bit indices
+///     registers, under any names but those of standard gates and
+///     keywords; several registers concatenate in declaration order into
+///     the flat qubit / bit indices
 ///   - ``input float[64] <name>;``  symbolic parameter declarations
 ///   - All gates from stdgates.inc that map to GateType entries
 ///   - ``c[i] = measure q[j];`` measurement; ``c = measure q;`` over two
 ///     registers of the same size
 ///   - ``reset q[i];`` reset; ``reset q;`` over a register
 ///   - ``if (cond) { … } else { … }`` classical conditionals
-///     (condition = single ``c[i] == 0|1`` or AND-chain thereof)
+///     (condition = single ``c[i] == 0|1|true|false`` or AND-chain thereof)
 ///   - ``ctrl(n) @ z q[…];`` for MCZ
 ///   - ``inv @ iswap q[a], q[b];`` for iSWAPdg
 ///   - ``gphase(θ);`` global phase

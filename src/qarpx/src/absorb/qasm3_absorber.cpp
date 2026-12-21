@@ -5,6 +5,7 @@
 #include <cassert>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <map>
 #include <optional>
@@ -179,7 +180,7 @@ struct RegInfo {
 /// One operand: `reg[i]` (indexed) or `reg` (whole).
 struct Arg {
     std::string name;
-    std::optional<uint32_t> index;  ///< nullopt = the whole register
+    std::optional<uint64_t> index;  ///< nullopt = the whole register
 };
 
 class Parser {
@@ -261,6 +262,13 @@ private:
         return kw.count(s) > 0;
     }
 
+    static bool is_statement_keyword(const std::string& s) {
+        static const std::set<std::string> kw = {
+            "gate","qubit","bit","input","if","else","ctrl","inv","measure",
+        };
+        return kw.count(s) > 0;
+    }
+
     // ── Statement dispatch ────────────────────────────────────────────────────
 
     void parse_statement() {
@@ -300,8 +308,18 @@ private:
                 "program.");
         }
 
-        // Silently skipping an unknown statement used to leave the commands
-        // that followed referring to registers never declared.
+        // ``m[0] = …`` or ``m = …`` can only assign to a bit register.
+        if (cur_.kind == TokKind::Ident) {
+            std::string name = cur_.text;
+            advance();
+            if (peek(TokKind::LBracket) || peek(TokKind::Assign))
+                throw std::runtime_error(
+                    qregs_.count(name)
+                        ? "QASM3Absorber: '" + name + "' is a qubit register, not a bit register"
+                        : "QASM3Absorber: undeclared bit register '" + name + "'");
+            throw std::runtime_error(
+                "QASM3Absorber: unknown statement or gate '" + name + "'");
+        }
         throw std::runtime_error(
             "QASM3Absorber: unknown statement or gate '" +
             (cur_.text.empty() ? std::string("(eof)") : cur_.text) + "'");
@@ -338,6 +356,11 @@ private:
         auto name = consume(TokKind::Ident, "register name");
         consume(TokKind::Semicolon, "';'");
 
+        // A register named like a gate or keyword would be dispatched as one.
+        if (is_gate_keyword(name.text) || is_statement_keyword(name.text))
+            throw std::runtime_error(
+                "QASM3Absorber: register name '" + name.text +
+                "' is a standard gate or keyword");
         if (qregs_.count(name.text) || cregs_.count(name.text))
             throw std::runtime_error(
                 "QASM3Absorber: register '" + name.text + "' declared twice");
@@ -345,6 +368,12 @@ private:
         // Registers concatenate in declaration order into qarp's flat index
         // space, as in QASM2Absorber.
         auto& total = quantum ? result_.n_qubits : result_.n_cbits;
+        if (static_cast<uint64_t>(n.ival) > UINT32_MAX - static_cast<uint64_t>(total))
+            throw std::runtime_error(
+                "QASM3Absorber: register '" + name.text + "' of size " +
+                std::to_string(n.ival) + " takes the " +
+                (quantum ? "qubit" : "bit") + " count past " +
+                std::to_string(UINT32_MAX));
         (quantum ? qregs_ : cregs_)[name.text] =
             RegInfo{total, static_cast<uint32_t>(n.ival)};
         total += static_cast<uint32_t>(n.ival);
@@ -372,7 +401,7 @@ private:
             advance();
             auto idx = consume(TokKind::Int, "index");
             consume(TokKind::RBracket, "']'");
-            arg.index = static_cast<uint32_t>(idx.ival);
+            arg.index = static_cast<uint64_t>(idx.ival);
         }
         return arg;
     }
@@ -400,7 +429,7 @@ private:
                 "QASM3Absorber: index " + std::to_string(*arg.index) +
                 " out of range for register '" + arg.name + "' of size " +
                 std::to_string(reg.size));
-        return reg.base + *arg.index;
+        return reg.base + static_cast<uint32_t>(*arg.index);
     }
 
     /// Every flat index an operand covers: one bit, or a whole register.
@@ -727,7 +756,7 @@ private:
         Arg c = parse_arg();
         consume(TokKind::Assign, "'='");
         if (cur_.text != "measure")
-            throw std::runtime_error("QASM3Absorber: expected 'measure' after 'c[i] ='");
+            throw std::runtime_error("QASM3Absorber: expected 'measure' after '='");
         advance();  // "measure"
         Arg q = parse_arg();
         consume(TokKind::Semicolon, "';'");
@@ -791,7 +820,7 @@ private:
 
     // Parse a QASM3 boolean condition:
     //   cond = atom_cond (('&&') atom_cond)*
-    //   atom_cond = 'c' '[' INT ']' '==' INT
+    //   atom_cond = bitreg '[' INT ']' '==' (0 | 1 | true | false)
     std::pair<std::vector<uint32_t>, std::vector<bool>> parse_condition() {
         std::vector<uint32_t> bits;
         std::vector<bool>     vals;
@@ -811,7 +840,14 @@ private:
         // against 1 / 0 — accept both.
         bool value;
         if (cur_.kind == TokKind::Int) {
-            value = consume(TokKind::Int).ival != 0;
+            // A bit compared with any other integer is never equal to it,
+            // which a BranchBegin cannot express.
+            auto v = consume(TokKind::Int).ival;
+            if (v != 0 && v != 1)
+                throw std::runtime_error(
+                    "QASM3Absorber: a bit compares with 0, 1, true or false, got " +
+                    std::to_string(v));
+            value = v == 1;
         } else if (peek_ident("true") || peek_ident("false")) {
             value = cur_.text == "true";
             advance();
