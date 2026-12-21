@@ -281,8 +281,9 @@ writes (multiple registers, whole-register ``measure q -> c;``, the qiskit-exten
 
 ``from_qasm3`` reads registers the same way: they may have any names but keywords such as
 ``measure``, several registers take flat indices in declaration order, and
-``c = measure q;``, ``reset q;`` and ``barrier q;`` act on whole registers. A gate on a
-whole register (``h q;``) is not accepted by either reader.
+``c = measure q;``, ``reset q;`` and ``barrier q;`` act on whole registers, and
+``barrier;`` with no operand fences every qubit. A gate on a whole register (``h q;``) is
+not accepted by either reader.
 
 What ``==`` catches
 -----------------------

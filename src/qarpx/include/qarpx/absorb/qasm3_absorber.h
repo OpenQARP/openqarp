@@ -28,7 +28,8 @@ namespace qarpx {
 ///   - ``ctrl(n) @ z q[…];`` for MCZ
 ///   - ``inv @ iswap q[a], q[b];`` for iSWAPdg
 ///   - ``gphase(θ);`` global phase
-///   - ``barrier q[…];`` with indexed qubits or whole registers
+///   - ``barrier q[…];`` with indexed qubits or whole registers, and
+///     ``barrier;`` with no operand, over every qubit
 ///
 /// Does NOT support:
 ///   - A gate applied to a whole register (``h q;``)

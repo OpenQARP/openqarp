@@ -23,6 +23,9 @@ jobs:
   build_wheels:
     name: wheels · ${{ matrix.os }} · ${{ matrix.py }}
     runs-on: ${{ matrix.os }}
+    # Successful runs finish in minutes; a hung dependency install otherwise
+    # holds the publish job for six hours.
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
@@ -39,8 +42,9 @@ jobs:
       CCACHE_MAXSIZE: 500M
     steps:
       - uses: actions/checkout@v5
+      # macos-15-intel builds without ccache (pyproject's macosx_x86_64 override).
       - uses: actions/cache@v5
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && matrix.os != 'macos-15-intel'
         with:
           path: .ccache
           # Core-library objects are identical across Python versions, so any
@@ -50,7 +54,7 @@ jobs:
       - name: Build & test wheels
         uses: pypa/cibuildwheel@v4.1.0   # config lives in [tool.cibuildwheel]
       - name: ccache hit rate
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && matrix.os != 'macos-15-intel'
         run: ccache --show-stats
       - uses: actions/upload-artifact@v6
         with:

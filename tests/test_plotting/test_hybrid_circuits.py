@@ -503,3 +503,18 @@ def test_with_inverted_order_a_link_does_not_cross_a_gate_under_it():
     (measure,) = [g for g in plotter.gates if g.gate_type == "Measure"]
     on_q0 = [g.x_position for g in plotter.gates if g.qubits == ["q[0]"]]
     assert len(on_q0) == 2 and measure.x_position not in on_q0
+
+
+def test_a_controlled_child_that_cannot_flatten_is_drawn_as_its_box():
+    """A raw ``ControlledBlock`` over a measurement builds, but refuses to
+    flatten; the composite holding it still plots, with the child as one box."""
+    inner = qx.SimpleBlock(1)
+    inner.set_commands([qx.Command(qx.GateType.H, 0), qx.Command(qx.GateType.Measure, 0)])
+    composite = qx.CompositeBlock([qx.ControlledBlock(inner, 1, [True])], 2)
+    composite.build()
+
+    (box,) = CircuitAdapter(composite).get_commands()
+
+    assert [q.idx for q in box.qubits] == [0, 1]
+    assert box.cbits == []
+    plot(composite)

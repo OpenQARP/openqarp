@@ -160,6 +160,20 @@ def _operator_n_qubits(qop) -> int:
     return max((q + 1 for term in qop.terms for q, _ in term), default=0)
 
 
+def _seed_at(prim, n_qubits: int) -> Optional[np.ndarray]:
+    """``prim``'s ``initial_state`` over ``n_qubits``, or None.
+
+    A Runnable without ``initial_state_at`` gets its seed unpadded, as engines
+    read it before that member joined the protocol.
+    """
+    if prim.initial_state is None:
+        return None
+    at = getattr(prim, "initial_state_at", None)
+    if at is None:
+        return np.ascontiguousarray(prim.initial_state, dtype=np.complex128)
+    return at(n_qubits)
+
+
 @dataclass(frozen=True)
 class CompiledCircuit:
     """One circuit of a primitive as an engine compiled it, valid on any

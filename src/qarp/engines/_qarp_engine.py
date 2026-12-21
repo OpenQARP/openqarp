@@ -14,6 +14,7 @@ from ._engine import (
     _exact_program_result,
     _exact_result,
     _reindex_exact,
+    _seed_at,
     _substituted,
 )
 from ._runnable import Runnable
@@ -401,7 +402,7 @@ class QarpEngine(Engine):
         # primitives (single circuit), so every circuit gets the seed.
         results = []
         for c, program, seed in zip(compiled, programs, seeds, strict=True):
-            psi = prim.initial_state_at(c.n_qubits)
+            psi = _seed_at(prim, c.n_qubits)
             bind = bool(params) and c.parametric
             if program is not None:
                 if bind:

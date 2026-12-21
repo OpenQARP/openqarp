@@ -64,7 +64,8 @@ All notable changes to OpenQARP are recorded here. The format follows
   a toolkit uses the public paths of `qarp` only (conventions §15).  It holds
   no toolkit yet.
 - `qx.PauliChannelTable`: Pauli channels attached to command indices, passed
-  to `QarpSimulator.run` and `batch_run` as `pauli_channels=`.  One-qubit rows
+  to `QarpSimulator.run` as `pauli_channels=`, and to `batch_run` as a list:
+  a one-element list shared by every parameter set, or one table per set.  One-qubit rows
   carry `(p_x, p_y, p_z)`, two-qubit rows the 15 `PauliChannel2q`
   probabilities.  A row may name a qubit the command does not touch, so
   spectator and crosstalk errors are expressible.  An active table takes the
@@ -87,9 +88,14 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 - The `qarpx` ABI is 20.  An editable checkout reinstalls after pulling,
   or `import qarp` refuses the old build.
-- `qarp.engines.Runnable` gains the member `measured_cbits`.  Engines read it
-  with `getattr`, so a class written without it still builds and runs; a
-  static check against the protocol asks for the attribute.
+- `qarp.engines.Runnable` gains the members `measured_cbits` and
+  `initial_state_at`.  Engines read both with `getattr`, so a class written
+  without them still builds and runs, its `initial_state` unpadded; a static
+  check against the protocol asks for them.
+- An `Engine` subclass declares the `Consumes` members it handles in
+  `supported_consumes`, which defaults to `{COUNTS}`.  A subclass that serves
+  `AMPLITUDES` primitives, such as `StateVector`, without declaring it raises
+  `CapabilityError` at build.
 - Structured execution plans the children of a span wider than 10 qubits
   before deriving the span's own permutation table, and keeps them when they
   plan to permutations and classical gates.  Classical gates between
@@ -125,10 +131,10 @@ All notable changes to OpenQARP are recorded here. The format follows
 - Controlled powers lost normalisation at large exponents.  The kernel built
   `U^(2^b)` by repeated squaring, which doubles the departure from unitarity
   at each step: probabilities summed to 1.00002 at exponent 2^40, 1.02 at
-  2^50 and grew without bound beyond.  Every eighth square is now projected
-  back onto the unitaries, so a power's departure from unitarity no longer
-  grows with the exponent: it stays of the order of 2^8 times that of `U`
-  itself.
+  2^50 and grew without bound beyond.  Every eighth square now takes one
+  Newton–Schulz step back towards the unitaries, so a power's departure from
+  unitarity no longer grows with the exponent: it stays of the order of 2^8
+  times that of `U` itself.
 - A block within `1e-10` of a permutation ran as that permutation even when
   repeated: a near-identity `U` raised to a large power lost a phase that
   the power makes large.  A span applied `count` times must now hold within
@@ -145,9 +151,11 @@ All notable changes to OpenQARP are recorded here. The format follows
   ladder no longer runs as a permutation.
 - Circuit plots of hybrid programs.  `plot()` raised `ValueError` for a block
   with a gate or a reset after a measurement, or with a qubit measured
-  twice, and drew every measurement in the last column.  Measurements are
-  now drawn in time order, a reset as the box `|0>` and a barrier as a
-  dashed line.  A barrier with no qubits was left out of the plot; it now
+  twice, and drew every measurement in the last column.  A measurement
+  followed by anything else on its qubit, or whose bit a later condition
+  reads, is now drawn where it happens; measurements that close their wire
+  share the last column.  A reset is drawn as the box `|0>` and a barrier as
+  a dashed line.  A barrier with no qubits was left out of the plot; it now
   fences every wire.  Gates under a classical condition were drawn as
   unconditional gates; they are now joined to a classical wire that names
   the condition (`c0=1`), and the measurement that writes the bit points to
@@ -155,12 +163,15 @@ All notable changes to OpenQARP are recorded here. The format follows
 - Circuit plots with long labels.  Gate boxes and block boxes had a fixed
   size, so a label such as `Ry(0.8)` or a block name ran over its box and
   over the neighbouring gates.  Boxes and their columns now grow to fit the
-  label at the default figure size; a narrower `figsize` still squeezes
-  them.
+  label, and the default figure size follows the drawn circuit; a narrower
+  `figsize` still squeezes them.
 - A primitive with `initial_state` now runs on a register wider than its block:
   a `QarpEngine` device wider than the block, or a `StateVector` operator wider
-  than the ket.  The extra qubits start in |0⟩.  `Sampler` and `StateVector`
-  raised `ValueError` there, and so did the adjoint gradient.
+  than the ket.  A seed of the block's own width is padded, the extra qubits
+  starting in |0⟩; a seed of the register's full width runs as before, and
+  any other length is a `ValueError`.
+  `Sampler` and `StateVector` raised `ValueError` there, and so did the
+  adjoint gradient.
 - `integrals_from_mf`, `unrestricted_integrals_from_mf`, and
   `active_space_from_mf` now honor PySCF density fitting and use custom
   `mf._eri` AO integrals when density fitting is disabled. The change also
@@ -177,7 +188,9 @@ All notable changes to OpenQARP are recorded here. The format follows
   register declared twice, a register named after a keyword such as
   `measure` or an index past its register is an error.
 - `SimpleBlock.from_qasm3` accepts `c = measure q;`, `reset q;` and
-  `barrier q;` on whole registers.  A gate on a whole register (`h q;`) is
+  `barrier q;` on whole registers, and `barrier;` with no operand, which
+  `to_qasm3` writes for a barrier over every qubit and which `from_qasm3`
+  refused, so such a block did not read back.  A gate on a whole register (`h q;`) is
   still rejected, now with a message that says so.
 - `SimpleBlock.from_qasm3` read a condition comparing a bit with an integer
   other than 0 or 1 as a comparison with 1: `if (c[0] == 2)` ran its body

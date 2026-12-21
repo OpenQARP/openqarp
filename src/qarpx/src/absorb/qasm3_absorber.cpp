@@ -745,10 +745,13 @@ private:
         consume(TokKind::Ident);  // "barrier"
         Command cmd;
         cmd.gate = GateType::Barrier;
-        for (;;) {
-            for (auto q : expand(parse_arg(), /*quantum=*/true)) cmd.qubits.push_back(q);
-            if (!peek(TokKind::Comma)) break;
-            advance();
+        // `barrier;` with no operand fences every qubit; it stays qubit-less.
+        if (!peek(TokKind::Semicolon)) {
+            for (;;) {
+                for (auto q : expand(parse_arg(), /*quantum=*/true)) cmd.qubits.push_back(q);
+                if (!peek(TokKind::Comma)) break;
+                advance();
+            }
         }
         consume(TokKind::Semicolon, "';'");
         result_.commands.push_back(std::move(cmd));
