@@ -324,6 +324,30 @@ def test_registers_may_have_any_name():
     ]
 
 
+def test_registers_may_share_a_gate_name():
+    """``u``, ``ecr`` and ``x`` are gate names, not keywords: qiskit writes
+    ``bit[2] u;`` and ``qubit[2] ecr;`` unchanged."""
+    body = (
+        "bit[2] u; qubit[2] ecr; qubit[1] x;\n"
+        "h ecr[0];\nx x[0];\nu[1] = measure ecr[0];\nu = measure ecr;\n"
+        "if (u[1] == 1) { x ecr[1]; }\n"
+    )
+    assert _absorb(body) == (
+        [
+            "H [q0]",
+            "X [q2]",
+            "Measure [q0] -> [c1]",
+            "Measure [q0] -> [c0]",
+            "Measure [q1] -> [c1]",
+            "BranchBegin [] if c1==1",
+            "X [q1]",
+            "BranchEnd []",
+        ],
+        3,
+        2,
+    )
+
+
 @pytest.mark.parametrize(
     ("body", "message"),
     [
@@ -335,9 +359,10 @@ def test_registers_may_have_any_name():
         ("qubit[2] q; bit[2] q;\n", "register 'q' declared twice"),
         ("qubit[2] q;\nh q;\n", "register 'q' used where a single qubit is required"),
         ("qubit[3] q; bit[2] c;\nc = measure q;\n", r"measure operand sizes differ \(3 vs 2\)"),
-        ("qubit[1] q; bit[1] p;\n", "register name 'p' is a standard gate or keyword"),
-        ("qubit[1] h;\n", "register name 'h' is a standard gate or keyword"),
-        ("qubit[1] measure;\n", "register name 'measure' is a standard gate or keyword"),
+        ("qubit[1] measure;\n", "register name 'measure' is a keyword"),
+        ("qubit[1] q;\nint[32] i;\n", "unsupported statement 'int'"),
+        ("qubit[1] q;\ndelay[10ns] q[0];\n", "unsupported statement 'delay'"),
+        ("qubit[1] q; bit[1] reset;\n", "register name 'reset' is a keyword"),
         ("qubit[4294967296] q;\n", "takes the qubit count past 4294967295"),
         (
             "qubit[4294967295] a; qubit[1] b;\n",

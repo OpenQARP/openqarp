@@ -15,9 +15,9 @@ namespace qarpx {
 /// forms other writers use:
 ///   - ``OPENQASM 3.0;`` + ``include "stdgates.inc";`` header (ignored)
 ///   - ``qubit[N] q;`` quantum registers and ``bit[M] c;`` classical
-///     registers, under any names but those of standard gates and
-///     keywords; several registers concatenate in declaration order into
-///     the flat qubit / bit indices
+///     registers, under any names but keywords (a register may share a
+///     gate's name); several registers concatenate in declaration order
+///     into the flat qubit / bit indices
 ///   - ``input float[64] <name>;``  symbolic parameter declarations
 ///   - All gates from stdgates.inc that map to GateType entries
 ///   - ``c[i] = measure q[j];`` measurement; ``c = measure q;`` over two

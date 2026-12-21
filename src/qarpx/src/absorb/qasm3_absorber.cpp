@@ -123,6 +123,14 @@ public:
 
     [[nodiscard]] size_t pos() const { return pos_; }
 
+    /// The token after the current one, without consuming it.
+    Token peek_next() {
+        size_t saved = pos_;
+        Token t = next();
+        pos_ = saved;
+        return t;
+    }
+
 private:
     void skip_whitespace_and_comments() {
         while (pos_ < src_.size()) {
@@ -265,6 +273,7 @@ private:
     static bool is_statement_keyword(const std::string& s) {
         static const std::set<std::string> kw = {
             "gate","qubit","bit","input","if","else","ctrl","inv","measure",
+            "barrier","reset","gphase",
         };
         return kw.count(s) > 0;
     }
@@ -285,15 +294,19 @@ private:
         if (peek_ident("ctrl"))   { parse_ctrl_gate();   return; }
         if (peek_ident("inv"))    { parse_inv_gate();    return; }
 
+        // Classical assignment ``c[i] = measure q[j];``, tried before the gate
+        // names so a bit register may share one (``bit[2] u;`` is legal).
+        if (cur_.kind == TokKind::Ident && cregs_.count(cur_.text)) {
+            auto next = lex_.peek_next().kind;
+            if (next == TokKind::LBracket || next == TokKind::Assign) {
+                parse_measure_assign();
+                return;
+            }
+        }
+
         // Named gate statement
         if (cur_.kind == TokKind::Ident && is_gate_keyword(cur_.text)) {
             parse_named_gate();
-            return;
-        }
-
-        // Classical assignment: ``c[i] = measure q[j];``
-        if (cur_.kind == TokKind::Ident && cregs_.count(cur_.text)) {
-            parse_measure_assign();
             return;
         }
 
@@ -308,7 +321,15 @@ private:
                 "program.");
         }
 
-        // ``m[0] = …`` or ``m = …`` can only assign to a bit register.
+        // ``m[0] = …`` or ``m = …`` can only assign to a bit register, but
+        // ``int[32] i;`` and ``delay[10ns] q[0];`` start the same way.
+        static const std::set<std::string> unsupported = {
+            "int","uint","float","angle","bool","complex","duration","stretch",
+            "delay","box","array","const","def","for","while","let","output",
+        };
+        if (cur_.kind == TokKind::Ident && unsupported.count(cur_.text))
+            throw std::runtime_error(
+                "QASM3Absorber: unsupported statement '" + cur_.text + "'");
         if (cur_.kind == TokKind::Ident) {
             std::string name = cur_.text;
             advance();
@@ -356,11 +377,10 @@ private:
         auto name = consume(TokKind::Ident, "register name");
         consume(TokKind::Semicolon, "';'");
 
-        // A register named like a gate or keyword would be dispatched as one.
-        if (is_gate_keyword(name.text) || is_statement_keyword(name.text))
+        // A register named like a keyword would be dispatched as its statement.
+        if (is_statement_keyword(name.text))
             throw std::runtime_error(
-                "QASM3Absorber: register name '" + name.text +
-                "' is a standard gate or keyword");
+                "QASM3Absorber: register name '" + name.text + "' is a keyword");
         if (qregs_.count(name.text) || cregs_.count(name.text))
             throw std::runtime_error(
                 "QASM3Absorber: register '" + name.text + "' declared twice");
