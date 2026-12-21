@@ -137,7 +137,7 @@ class LocalOqtopusTransport:
             raise ValueError(
                 f"LocalOqtopusTransport: program {name!r} still carries free symbols {symbols}"
             )
-        cmds, width = _compact(cmds, n_qubits, name)
+        cmds, width = _compact(cmds, n_qubits)
         seed = None if self._seed is None else (self._seed + k) % 2**32
         sr = qx.QarpSimulator().run(cmds, width, shots, seed)
         self._outcomes[job_id] = {
@@ -159,19 +159,15 @@ class LocalOqtopusTransport:
         self._log.append({"call": "cancel", "job_ids": list(job_ids)})
 
 
-def _compact(cmds: list, n_qubits: int, name: str) -> tuple[list, int]:
+def _compact(cmds: list, n_qubits: int) -> tuple[list, int]:
     """Relabel the wires a program touches onto a dense range.
 
     The register is declared at the device width, which a statevector cannot
     hold for a real topology; counts are keyed by cbit, so the relabel does
-    not change them.  A wire outside the declared register is refused.
+    not change them.  The absorber has already refused a wire outside the
+    declared register.
     """
     used = sorted({q for c in cmds for q in c.qubits})
-    if used and used[-1] >= n_qubits:
-        raise ValueError(
-            f"LocalOqtopusTransport: program {name!r} touches qubit {used[-1]} "
-            f"outside its register of {n_qubits}"
-        )
     dense = {q: i for i, q in enumerate(used)}
     mapping = [dense.get(q, 0) for q in range(n_qubits)]
     return [c.remap_qubits(mapping) for c in cmds], len(used)

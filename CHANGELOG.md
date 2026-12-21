@@ -168,6 +168,21 @@ All notable changes to OpenQARP are recorded here. The format follows
   `active_space_from_mf` transforms only active MOs, preserves the high-spin
   ROHF reference occupations, and raises `ValueError` for invalid active
   windows that previously returned incorrect results.
+- `SimpleBlock.from_qasm3` resolves registers by name.  It ignored the name
+  in `qubit[N] name;` and in every operand, so a program with two qubit
+  registers was read onto the qubits of the last one (`cx a[0], b[0]` became
+  a CX of qubit 0 with itself), an undeclared register was accepted, and a
+  bit register not called `c` was rejected.  Registers now take flat indices
+  in declaration order, as in `from_qasm2`, and an undeclared register, a
+  register declared twice, a register named after a keyword such as
+  `measure` or an index past its register is an error.
+- `SimpleBlock.from_qasm3` accepts `c = measure q;`, `reset q;` and
+  `barrier q;` on whole registers.  A gate on a whole register (`h q;`) is
+  still rejected, now with a message that says so.
+- `SimpleBlock.from_qasm3` read a condition comparing a bit with an integer
+  other than 0 or 1 as a comparison with 1: `if (c[0] == 2)` ran its body
+  whenever `c[0]` was 1, though a bit never equals 2.  Such a condition is
+  now an error.
 
 ## [0.2.0] - 2026-11-13
 
