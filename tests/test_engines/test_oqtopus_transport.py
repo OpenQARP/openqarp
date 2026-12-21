@@ -182,7 +182,7 @@ def test_local_keeps_the_cbit_wiring_under_compaction():
 def test_local_refuses_a_wire_beyond_the_declared_register():
     t = _local(n=3)
     prog = _wide("x q[5];\nc[0] = measure q[5];\n", n=3, n_cbits=1)
-    with pytest.raises(ValueError, match="register"):
+    with pytest.raises(IndexError, match="index 5 out of range for register 'q' of size 3"):
         t.submit(program=prog, shots=10, device_id="local", name="x5")
 
 
