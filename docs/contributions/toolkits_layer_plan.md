@@ -1,12 +1,12 @@
 # Add `qarp.toolkits`, one layer for domain toolkits that core never imports
 
-**Status:** Planned
+**Status:** Landed
 **Author:** Stefano Scali (+ Claude Code)
 **Date:** 2026-12-10
 **Tier:** Structural
 **Branch:** feature/toolkits-layer
-**Green-lit:**
-**Scope:** measured at `develop` `df921d3`.
+**Green-lit:** 2026-12-20, plan blob c4e5b94ef1f64786a946d099d4d024e4030b6e85
+**Scope:** measured at `develop` `771b3b0`.
 - `src/qarp/toolkits/__init__.py` (new)
 - `src/qarp/__init__.py` (`toolkits` in the docstring and in `__all__`)
 - `docs/contracts/qarp_conventions.md` (§15 one new clause and one path in *Narrative
@@ -22,6 +22,8 @@
 - `CHANGELOG.md` (*Unreleased*, *Added*)
 - `docs/contributions/toolkits_layer_plan.md` (new), `docs/contributions/README.md`
   (index row)
+- Added in review (declared in the Deviations log): `tests/test_toolkits/__init__.py`
+  (new), `docs/contributions/to_do.md`
 
 ---
 
@@ -58,8 +60,8 @@ one package `qarp.toolkits.<name>`.
 states a problem in that domain's terms, turns it into the objects core takes
 (operators, matrices, vectors, blocks built from core block classes), and reads
 results back. That description decides where new code goes. The dependency rule below is
-a constraint every toolkit obeys, not the test for membership: `qarp.utils` and
-`qarp.devices` have no importer elsewhere in `src/qarp/` and are core.
+a constraint every toolkit obeys, not the test for membership: `qarp.utils` has no
+importer elsewhere in `src/qarp/` and is core.
 
 **Toolkit or extension.** A toolkit is maintained by the OpenQARP maintainers and
 released with `qarp`. Domain code that someone else maintains, or that needs its own
@@ -230,9 +232,10 @@ gets:
 - its own `CODEOWNERS` lines. Until then the fallback `* @mekise` covers it.
 
 An optional dependency of a toolkit is an extra in `pyproject.toml`, gated as §15 asks.
-It also joins `full-dev`, which is all that CI's `pytest` job installs, and `full`, which
-the nightly notebook job installs (`nightly.yml:76`). Otherwise the toolkit's tests are
-skipped and its example fails. A change to `full-dev` moves the coverage number (§15).
+It also joins `full-dev`, which CI's `pytest` job installs, and `full`, which the nightly
+notebook job installs (`nightly.yml:77`); an extra kept out of both on purpose, as
+`oqtopus` is, is named by those jobs instead. Otherwise the toolkit's tests are skipped
+and its example fails. A change to `full-dev` moves the coverage number (§15).
 
 The shared test modules `tests/conftest.py` and `tests/strategies.py` do not import a
 toolkit at module scope. That would load it in every test session. A subprocess test
@@ -248,8 +251,8 @@ checks it.
   asks only for `docs/api/qarp.toolkits.rst`.
 - `docs/source/api.rst:6-9` globs `docs/api/*`.
 - The empty layer needs no entry in `pyproject.toml`: `wheel.packages = ["src/qarp"]`
-  (`:293`) and the coverage source `qarp` (`:252`) take every subpackage. CI's mypy run
-  (`ci.yml:130`) covers `src/qarp` and `tests/`.
+  (`:299`) and the coverage source `qarp` (`:258`) take every subpackage. CI's mypy run
+  (`ci.yml:132`) covers `src/qarp` and `tests/`.
 
 **Nested docs pages.** Two gates glob `docs/source/*.rst`, so a page under
 `docs/source/toolkits/` would escape both: the code-block import gate
@@ -269,11 +272,13 @@ declared per package*:
 >   domain's terms, turns it into objects core takes and reads results back. In this
 >   clause, core is every other part of `qarp`.
 >   `qarp.toolkits` declares each toolkit as a namespace and imports none. Core never
->   imports a toolkit, a toolkit never imports another or `qarpx`, and a toolkit
->   reaches core through public paths only (`qarp._lazy` excepted). No toolkit class
->   inherits from a core class (`qarp.errors` excepted), so a toolkit defines no block or
->   algorithm class; it may return core blocks it builds and call core algorithms.
->   `tests/test_conventions_toolkits.py` enforces this paragraph.
+>   imports a toolkit, a toolkit never imports another, `qarp.toolkits` itself or
+>   `qarpx`, and a toolkit reaches core through public paths only (`qarp._lazy`
+>   excepted). No toolkit class inherits from a core class (`qarp.errors` excepted), so a
+>   toolkit defines no block or algorithm class; it may return core blocks it builds and
+>   call core algorithms. `tests/test_conventions_toolkits.py` enforces this paragraph,
+>   with `tests/test_import_time.py` at run time and `tests/test_conventions_exports.py`
+>   for the declarations.
 >
 >   A block that needs its own class goes to `qarp.blocks`. A core class never takes a
 >   toolkit's type: it takes core types (arrays, operators, blocks, callables), or a
@@ -285,7 +290,7 @@ declared per package*:
 as do the docstrings of `check_docs_code.py` and `test_docs_code_blocks.py`.
 
 *At a glance* gains the row: "Domain toolkits live in `qarp.toolkits`: core never
-imports them, and they import only core's public paths | §15". Which existing
+imports them, and they reach core through its public paths only | §15". Which existing
 packages count as core, and why, is stated in `docs/source/toolkits.rst`, not in the
 clause, so the clause does not name packages that can move.
 
@@ -344,9 +349,9 @@ with or without an optional extra.
   that mentions a path is not a match.
 - In core and in a toolkit, reading an attribute named `toolkits` is a violation, and so
   is `from qarp import *`.
-- The layer check reads `qarp/toolkits/__init__.py`, which may import nothing, and
-  reports a module directly under `qarp/toolkits/`: a toolkit is a package, and shared
-  code goes to core.
+- The layer check reads `qarp/toolkits/__init__.py`, which may import nothing, by a
+  statement or by a string that names a module, and reports a module directly under
+  `qarp/toolkits/`: a toolkit is a package, and shared code goes to core.
 - The public-path check covers import statements, names of core used as attributes
   (`models.FermionOperator`, `blocks._block`), and strings that name a private module of
   core. It reads each target's exports from the target's own source, also by parsing:
@@ -356,19 +361,32 @@ with or without an optional extra.
   - for a module without `__all__`, the top-level `def`, `class` and assignment
     names, which leave out what it imports.
 
-  An `__all__` written in any other form is an error, not an empty list.
+  An `__all__` written in any other form is an error, not an empty list. A toolkit's own
+  `lazy_exports` mapping is read as well: each entry is `from <submodule> import <name>`
+  run on first use, resolved against the package the call names, and is held to the same
+  rule. An entry whose package or submodule is not literal is an error.
 - The class check takes every `class` statement, nested ones and those inside functions
   included. It resolves each base through the module's imports, assignments of an
-  imported name, and the toolkit's own re-imports. A base that resolves to core or
-  `qarpx`, other than `qarp.errors`, is a violation.
+  imported name, and the toolkit's own re-imports. A name keeps every path it is bound
+  to anywhere in the module, so a later or nested binding hides none. A base that can
+  resolve to core or `qarpx`, other than `qarp.errors`, is a violation. The walk ends on
+  the depth of a path, which a name assigned from its own attribute would grow without
+  end.
 
 **What the checks cannot see.** A module name computed at run time (an f-string,
 `getattr`, a `pkgutil` walk, `exec`), `__import__` with a `fromlist`, an entry point, a
 base that is an expression or comes from a star import, an alias of an alias that is
-first set in a nested block, and a class built by a call (`type(...)`,
-`types.new_class`). The clause covers these too, and the reviewer looks for them. The
-checks do not tell the scopes of a module apart, so a parameter that has the name of an
-imported core object can be reported. Renaming it clears the report.
+first set in a nested block, a name bound by unpacking, a walrus or a loop target, a
+`metaclass=`, an attribute read on the result of a call, and a class built by a call
+(`type(...)`, `types.new_class`). The clause covers these too, and the reviewer looks
+for them.
+
+**What the checks report without cause.** They do not tell the scopes of a module
+apart, so a parameter that has the name of an imported core object can be reported, and
+so can a name bound to a core object in one place and to the toolkit's own in another. A
+string that is exactly a module path counts wherever it stands: `"..data"` in a toolkit
+reads as `qarp.toolkits.data`, `"qarpx"` as the backend. An attribute named `toolkits`
+on any object counts as the layer. Renaming clears each report.
 
 **Why the checks can fail while the layer is empty.** Each check runs unchanged on a
 planted tree in `tmp_path` whose violations are listed by hand. The planted tree covers,
@@ -383,8 +401,9 @@ among others:
 - string imports: a literal argument, an aliased `import_module`, `name=`, a relative
   name with `package=`, a constant defined elsewhere, and an aliased `lazy_exports`;
 - attribute access, `import qarp as q` then `q.toolkits`;
-- in the layer, an import in its `__init__.py`, a module that is not a package and a
-  directory without an `__init__.py`;
+- in the layer, an import in its `__init__.py` by a statement, `__import__`, a string or
+  a lazy export, a module that is not a package and a directory without an
+  `__init__.py`;
 - in a toolkit, `from qarp import toolkits`, `from .. import other`,
   `from ..other import x`, `import qarpx` and `from qarpx import x`;
 - for the public-path check, a planted core with:
@@ -392,13 +411,15 @@ among others:
     `find_spec` guard and one through an aliased `lazy_exports`, all three passing;
   - a module without `__all__` that defines one name, which passes, and re-imports
     another, which fails;
-  - a private module reached by an attribute and by a string, and an undeclared name
-    reached by an attribute, which fail;
+  - a private module reached by an attribute and by a string, an undeclared name
+    reached by an attribute, a name the package defines and leaves out of `__all__`, and
+    a toolkit's lazy export of a re-imported or undeclared name, which fail;
   - a package whose `__all__` the parser cannot read, which is an error;
 - for the class check, a base imported by name, under an alias, as a module attribute,
   through an assignment and through a re-import, in a module-level class, a nested class
-  and a class inside a function. A plain class, a class on the toolkit's own base, a
-  `typing.Protocol` and a subclass of a `qarp.errors` exception pass.
+  and a class inside a function, and a base whose name is bound again later or in a
+  function. A plain class, a class on the toolkit's own base, a `typing.Protocol` and a
+  subclass of a `qarp.errors` exception pass.
 
 One row below cannot fail while the layer is empty: "`import qarp.toolkits` loads no
 toolkit" starts to test something with the first toolkit.
@@ -427,22 +448,46 @@ each toolkit ships its own under `examples/toolkits/<name>/`.
 
 ### Phase 1 — The layer, its rule and its tests
 
-- [ ] `src/qarp/toolkits/__init__.py`; `toolkits` in `src/qarp/__init__.py`'s docstring
-  and `__all__`.
-- [ ] §15 clause, the path in *Narrative docs are gated* and the *at a glance* row in
-  `qarp_conventions.md`.
-- [ ] `tests/test_conventions_toolkits.py` with the planted tree.
-- [ ] The three rows in `tests/test_import_time.py`.
-- [ ] `tests/test_docs/test_docs_code_blocks.py` and `tests/test_docs/test_xref_targets.py`
-  read nested pages; the docstrings name the nested path.
-- [ ] `docs/api/qarp.toolkits.rst`; `docs/source/toolkits.rst` and its `docs/index.rst`
+- [x] `src/qarp/toolkits/__init__.py`; `toolkits` in `src/qarp/__init__.py`'s docstring
+  and `__all__`. *(2026-12-16)*
+- [x] §15 clause, the path in *Narrative docs are gated* and the *at a glance* row in
+  `qarp_conventions.md`. *(2026-12-16)*
+- [x] `tests/test_conventions_toolkits.py` with the planted tree. *(2026-12-16)*
+- [x] The three rows in `tests/test_import_time.py`. *(2026-12-16)*
+- [x] `tests/test_docs/test_docs_code_blocks.py` and `tests/test_docs/test_xref_targets.py`
+  read nested pages; the docstrings name the nested path. *(2026-12-16)*
+- [x] `docs/api/qarp.toolkits.rst`; `docs/source/toolkits.rst` and its `docs/index.rst`
   entry. The page states what a toolkit is and how it differs from an extension, where
   each kind of code goes, which packages are core and why, and the builder pattern. It
-  has no runnable code blocks. *Domain code* in `docs/source/extensions.rst` links to it.
-- [ ] `CHANGELOG.md` *Added*: the `qarp.toolkits` namespace and its import rule.
+  has no runnable code blocks. *Domain code* in `docs/source/extensions.rst` links to it. *(2026-12-16)*
+- [x] `CHANGELOG.md` *Added*: the `qarp.toolkits` namespace and its import rule. *(2026-12-16)*
 
 ## Deviations log
 
-- (empty — deviations from the green-lit plan are declared in the PR's
-  "Deviations from plan" section and folded back here before merge; silent
-  drift is the violation)
+- Review: `tests/test_toolkits/__init__.py` (outside the green-lit Scope, now added to
+  it) makes the toolkits' test directory a package like every other, so two toolkits may
+  each have a `test_api.py`; the guide asks each `test_<name>/` for its own.
+- Review: three violations passed the checks and are now reported: a core base whose
+  name is bound again later or in a function, a reference in the layer's `__init__.py`
+  made by a string or `__import__`, and a toolkit's lazy export of a core name that is
+  re-imported or undeclared, resolved against the package the call names.  A package now
+  shadows a module of its name, a name defined under a module-level `if`, `try` or
+  `with` counts as defined, `lazy_exports` called as an attribute of `qarp._lazy` is
+  read, a toolkit's lazy export that is not literal is an error, a file that does not
+  parse is named, the class walk is bounded by path depth and takes its candidates in
+  sorted order, and bindings and export lists are read once per module (the class check
+  was quadratic).
+- Review: the §15 clause names `qarp.toolkits` itself among what a toolkit never imports,
+  and the two other test files that enforce its first paragraph; the *at a glance* row
+  says "reach core through its public paths only", since a toolkit imports NumPy too.
+- Review: the guide separates a classical helper, which stays in the toolkit until a
+  second one needs it, from a function that builds a block from core types only, which
+  goes to core from the start; it points an optional name to the §15 gating clause,
+  says where the toolkits' `toctree` goes, lists what only the reviewer checks, and
+  states what the checks report without cause.
+- Review: facts measured again at `develop` `771b3b0`: `qarp.devices` has an importer
+  (`OqtopusEngine`), CI's jobs name the `oqtopus` extra beside `full-dev` and `full`,
+  and four line references moved.
+- Review: `docs/contributions/to_do.md` (outside the green-lit Scope, now added to it)
+  gains an entry on the unanchored `.gitignore` patterns, which would swallow a toolkit
+  named `env` or `build`.

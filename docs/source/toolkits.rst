@@ -19,8 +19,11 @@ Toolkit, core or extension
   else maintains, or that needs its own licence or release cycle, is an extension;
   see :doc:`extensions`.
 - **Core** is the rest of ``qarp``.  Code that two toolkits need goes to the core
-  package whose subject it fits.  Until a second toolkit needs it, a helper that is
-  not specific to the domain, such as a linear algebra routine, stays in the toolkit.
+  package whose subject it fits.  Until a second toolkit needs it, a classical helper
+  that is not specific to the domain, such as a linear algebra routine, stays in the
+  toolkit.  A function that builds a block is different: one that takes core types
+  only and does nothing specific to the domain goes to ``qarp.blocks`` or
+  ``qarp.factories`` from the start.
 
 Some domain code is core.  :mod:`qarp.graphs` and the chemistry namespaces of
 :mod:`qarp.operators` (``models``, ``integrals``, ``ucc``, ``onv`` and ``pyscf``)
@@ -44,6 +47,14 @@ Imports
 
 These rules include imports inside a function, under ``TYPE_CHECKING`` and by a string
 that names the module, and ``from qarp import *``.
+
+``tests/test_conventions_toolkits.py`` checks them by reading the source, and it errs on
+the side of reporting.  A string that is exactly a module path counts as an import of
+it, relative ones included: in a toolkit, ``"..data"`` reads as the toolkit
+``qarp.toolkits.data`` and ``"qarpx"`` as the backend.  An attribute named ``toolkits``
+on any object counts as the layer, in core too.  A name bound to a core object anywhere
+in a module is treated as that object everywhere in it.  Renaming the string, the
+attribute or the name clears the report.
 
 The type of any block is ``qarp.blocks.AnyBlock``, or ``qarp.blocks.QarpBlock``
 where the code reads Python-only members such as ``.symbols``.  ``Param``,
@@ -69,7 +80,8 @@ Where each kind of code goes
      - the toolkit
    * - A block that needs its own class
      - ``qarp.blocks``
-   * - A block builder that is not specific to the domain
+   * - A function that builds a block from core types only and does nothing specific
+       to the domain
      - ``qarp.blocks`` or ``qarp.factories``
    * - A new algorithm, optimizer, engine, mapping or grouping strategy
      - the core package that has its base class, or an extension
@@ -96,7 +108,8 @@ norm, a scale, the unpadded dimensions or the wires, the function returns a smal
 record, such as a frozen dataclass, with the block in it.  Wires in the record are
 the block's own, before ``target_qubits`` places it.  For example,
 :class:`~qarp.blocks.SynthesizedStateBlock` normalises its input, so a builder that
-prepares a row of values returns the block and the norm of the row.
+prepares a row of values held by one of the toolkit's objects returns the block and the
+norm of the row.
 
 Passing a toolkit's problem to core
 -----------------------------------
@@ -119,14 +132,26 @@ Its ``__all__`` is public API from its first release, with no provisional status
 Besides the package, it adds:
 
 - its name in the docstring and the ``__all__`` of ``qarp.toolkits``;
-- tests in ``tests/test_toolkits/test_<name>/``;
+- tests in ``tests/test_toolkits/test_<name>/``, a package with its own
+  ``__init__.py`` like every test directory, so that two toolkits may name a test file
+  alike;
 - an example in ``examples/toolkits/<name>/``;
 - ``docs/api/qarp.toolkits.<name>.rst``, and a page
-  ``docs/source/toolkits/<name>.rst`` in a ``toctree`` on this one;
+  ``docs/source/toolkits/<name>.rst``.  The first toolkit adds a ``toctree`` of those
+  pages under the opening paragraph of this one;
 - its own lines in ``CODEOWNERS``.
 
 An optional dependency is an extra in ``pyproject.toml``.  It also joins ``full`` and
-``full-dev``: the notebook job installs the first and the test job the second.
+``full-dev``: the notebook job installs the first and the test job the second.  A name
+that needs the extra is exported as the conventions ask (§15, *Optional dependencies
+gate the export, not the import*): it joins ``__all__`` inside a ``find_spec`` guard and
+is served by ``qarp._lazy``, as in ``src/qarp/graphs/__init__.py``.  With the dependency
+installed, as it is in CI, no test notices a missing guard.
+
+No test checks the test location, the example, the ``CODEOWNERS`` lines, the extra
+joining ``full`` and ``full-dev``, or the page being in a ``toctree``.  The reviewer
+does.  The API page is checked by ``scripts/ci/check_api_inventory.py`` in the CI
+``docs`` job, not by ``pytest``.
 
 ``tests/conftest.py`` and ``tests/strategies.py`` do not import a toolkit at module
 scope, which would load it in every test session.

@@ -21,6 +21,8 @@ import qarp
 
 _SRC = Path(qarp.__file__).parents[1]
 _LAYER = "qarp.toolkits"
+# Deepest dotted path a class base is followed to, far above any real one.
+_MAX_PATH_DEPTH = 32
 # A whole string that is a dotted module path: absolute in qarp, or relative.
 _MODULE_PATH = re.compile(r"qarpx?(\.\w+)*|\.+[A-Za-z_]\w*(\.\w+)*")
 
@@ -38,7 +40,10 @@ def _modules(root: Path) -> dict[str, _Module]:
         parts = path.relative_to(root).with_suffix("").parts
         package = ".".join(parts[:-1])
         name = package if parts[-1] == "__init__" else ".".join(parts)
-        out[name] = _Module(name, package, ast.parse(path.read_text(encoding="utf-8")))
+        # A package sorts before the module of its name, and Python imports it.
+        if name not in out:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            out[name] = _Module(name, package, tree)
     return out
 
 
@@ -115,32 +120,35 @@ def _dotted(node: ast.AST) -> str | None:
     return ".".join([node.id, *tail]) if isinstance(node, ast.Name) else None
 
 
-def _resolve(dotted: str, bindings: dict[str, str]) -> str | None:
+def _resolve(dotted: str, bindings: dict[str, set[str]]) -> set[str]:
     root, dot, rest = dotted.partition(".")
-    return bindings[root] + dot + rest if root in bindings else None
+    return {path + dot + rest for path in bindings.get(root, ())}
 
 
-def _bindings(module: _Module) -> dict[str, str]:
-    """Local name -> dotted path, for every import in the module and every
-    plain assignment of an imported name.  Scopes are not told apart."""
-    out: dict[str, str] = {}
+@functools.cache
+def _bindings(module: _Module) -> dict[str, set[str]]:
+    """Local name -> every dotted path it is bound to anywhere in the module,
+    by an import or by a plain assignment of an imported name.  Scopes and
+    order are not told apart, so a later binding hides none before it."""
+    out: dict[str, set[str]] = {}
     for node in ast.walk(module.tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 top = alias.name.split(".")[0]
-                out[alias.asname or top] = alias.name if alias.asname else top
+                out.setdefault(alias.asname or top, set()).add(alias.name if alias.asname else top)
         elif isinstance(node, ast.ImportFrom):
             for alias in node.names:
                 path = f"{_from_base(node, module.anchor)}.{alias.name}"
-                out[alias.asname or alias.name] = path
+                out.setdefault(alias.asname or alias.name, set()).add(path)
     for node in ast.walk(module.tree):
         if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
             continue
         dotted = _dotted(node.value)
-        resolved = _resolve(dotted, out) if dotted else None
-        if resolved is not None:
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            out.update({target.id: resolved for target in targets if isinstance(target, ast.Name)})
+        resolved = _resolve(dotted, out) if dotted else set()
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            if resolved and isinstance(target, ast.Name):
+                out.setdefault(target.id, set()).update(resolved)
     return out
 
 
@@ -176,12 +184,10 @@ def toolkit_references_to_qarpx(root: Path) -> Violations:
 
 
 def layer_contents_other_than_toolkits(root: Path) -> Violations:
-    """The layer imports nothing and holds packages only."""
+    """The layer imports nothing, by statement or by a string that names a
+    module, and holds packages only."""
     modules = _modules(root)
-    imported = {
-        (_LAYER, base if name is None else f"{base}.{name}")
-        for base, name in _imports(modules[_LAYER])
-    }
+    imported = {(_LAYER, target) for target in _references(modules[_LAYER])}
     toolkits = {toolkit for _, toolkit in _toolkit_modules(modules)}
     loose = {
         (toolkit, "not a package")
@@ -201,29 +207,38 @@ def _literal_names(node: ast.expr | None, where: str) -> set[str]:
     return set(value)
 
 
-def _lazy_names(module: _Module) -> set[str]:
-    """Keys of the mapping passed to ``qarp._lazy.lazy_exports``."""
-    called = {
-        alias.asname or alias.name
-        for node in ast.walk(module.tree)
-        if isinstance(node, ast.ImportFrom)
-        for alias in node.names
-        if alias.name == "lazy_exports"
-    }
-    names: set[str] = set()
+def _lazy_exports(module: _Module) -> dict[str, tuple[str | None, str | None]]:
+    """``{name: (package, submodule)}`` of the mapping passed to
+    ``qarp._lazy.lazy_exports``, called under its own name, an alias or as an
+    attribute of ``qarp._lazy``.  ``package`` is the first argument, the
+    module's own name for ``__name__``; either is ``None`` where it is not a
+    literal."""
+    bindings = _bindings(module)
+    out: dict[str, tuple[str | None, str | None]] = {}
     for node in ast.walk(module.tree):
-        if not (isinstance(node, ast.Call) and getattr(node.func, "id", None) in called):
+        dotted = _dotted(node.func) if isinstance(node, ast.Call) else None
+        if dotted is None or "qarp._lazy.lazy_exports" not in _resolve(dotted, bindings):
             continue
+        assert isinstance(node, ast.Call)
         mapping = node.args[1] if len(node.args) == 2 else None
         if not isinstance(mapping, ast.Dict):
             raise ValueError(f"{module.name}: lazy_exports mapping is not a literal dict")
-        for key in mapping.keys:
+        anchor = node.args[0]
+        package: str | None = None
+        if isinstance(anchor, ast.Name) and anchor.id == "__name__":
+            package = module.name
+        elif isinstance(anchor, ast.Constant) and isinstance(anchor.value, str):
+            package = anchor.value
+        for key, value in zip(mapping.keys, mapping.values, strict=True):
             if not (isinstance(key, ast.Constant) and isinstance(key.value, str)):
                 raise ValueError(f"{module.name}: lazy_exports key is not a literal name")
-            names.add(key.value)
-    return names
+            first = value.elts[0] if isinstance(value, ast.Tuple) and value.elts else None
+            literal = isinstance(first, ast.Constant) and isinstance(first.value, str)
+            out[key.value] = (package, first.value if literal else None)  # type: ignore[union-attr]
+    return out
 
 
+@functools.cache
 def _declared_all(module: _Module) -> set[str] | None:
     """``__all__`` with the names its ``find_spec`` guards append, whether or
     not the extra is installed; ``None`` without an ``__all__``.  A form the
@@ -245,7 +260,7 @@ def _declared_all(module: _Module) -> set[str] | None:
     uses = sum(isinstance(n, ast.Name) and n.id == "__all__" for n in ast.walk(module.tree))
     if uses != read:
         raise ValueError(f"{module.name}: __all__ is used in a form this parser cannot read")
-    return names | _lazy_names(module) if read else None
+    return names | set(_lazy_exports(module)) if read else None
 
 
 def _assigned_names(target: ast.expr) -> set[str]:
@@ -254,10 +269,23 @@ def _assigned_names(target: ast.expr) -> set[str]:
     return {target.id} if isinstance(target, ast.Name) else set()
 
 
+def _module_level(statements: list[ast.stmt]) -> Iterator[ast.stmt]:
+    """Statements that run at import: the body, and what ``if``, ``try`` and
+    ``with`` hold, not the inside of a function or a class."""
+    for node in statements:
+        yield node
+        for field in ("body", "orelse", "finalbody"):
+            if isinstance(node, (ast.If, ast.Try, ast.With)):
+                yield from _module_level(getattr(node, field, []))
+        if isinstance(node, ast.Try):
+            for handler in node.handlers:
+                yield from _module_level(handler.body)
+
+
 def _defined_names(module: _Module) -> set[str]:
-    """Public names a module defines at top level; what it imports is left out."""
+    """Public names a module defines at module level; what it imports is left out."""
     names: set[str] = set()
-    for node in module.tree.body:
+    for node in _module_level(module.tree.body):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             names.add(node.name)
         elif isinstance(node, (ast.Assign, ast.AnnAssign)):
@@ -308,13 +336,13 @@ def _core_paths_off_the_surface(module: _Module, modules: dict[str, _Module]) ->
     for node in nodes:
         if isinstance(node, ast.Attribute) and id(node) not in inner:
             dotted = _dotted(node)
-            target = _resolve(dotted, bindings) if dotted else None
-            if target is not None and in_core(target) and not _is_public_path(modules, target):
-                yield target
+            for target in _resolve(dotted, bindings) if dotted else ():
+                if in_core(target) and not _is_public_path(modules, target):
+                    yield target
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            target = _string_target(node.value, module.anchor)
-            if target is not None and in_core(target) and _has_private_part(target):
-                yield target
+            named = _string_target(node.value, module.anchor)
+            if named is not None and in_core(named) and _has_private_part(named):
+                yield named
 
 
 def toolkit_uses_off_the_public_surface(root: Path) -> Violations:
@@ -328,24 +356,43 @@ def toolkit_uses_off_the_public_surface(root: Path) -> Violations:
                 continue
             if not _within(target, "qarp._lazy") and not _is_public_import(modules, base, name):
                 out.add((module.name, target))
+        # A lazy export is `from <submodule> import <name>`, run on first use
+        # and resolved against the package the call names.
+        for lazy_name, (package, submodule) in _lazy_exports(module).items():
+            if package is None or submodule is None:
+                raise ValueError(f"{module.name}: lazy export {lazy_name!r} is not literal")
+            source = _string_target(submodule, package)
+            if source is None or not _within(source, "qarp") or _within(source, _LAYER):
+                continue
+            if not _is_public_import(modules, source, lazy_name):
+                out.add((module.name, f"{source}.{lazy_name}"))
     return out
 
 
-def _base_target(base: ast.expr, module: _Module, modules: dict[str, _Module]) -> str | None:
-    """Dotted path a class base refers to, followed through the toolkit's own
-    re-imports; ``None`` for a base that is not an imported name."""
+def _base_targets(base: ast.expr, module: _Module, modules: dict[str, _Module]) -> set[str]:
+    """Every dotted path a class base can refer to, each followed through the
+    toolkit's own re-imports; empty for a base that is not an imported name."""
     dotted = _dotted(base.value if isinstance(base, ast.Subscript) else base)
-    target = _resolve(dotted, _bindings(module)) if dotted else None
+    pending = _resolve(dotted, _bindings(module)) if dotted else set()
     seen: set[str] = set()
-    # A name assigned from its own attribute grows the path on every pass.
-    while target and _within(target, _LAYER) and target not in seen and len(seen) <= len(modules):
+    ends: set[str] = set()
+    while pending:
+        target = min(pending)
+        pending.discard(target)
+        # A name assigned from its own attribute grows the path on every pass:
+        # the depth is what bounds the walk, not the number of paths.
+        if target in seen or target.count(".") > _MAX_PATH_DEPTH:
+            continue
         seen.add(target)
+        if not _within(target, _LAYER):
+            ends.add(target)
+            continue
         owner, rest = target, ""
         while owner not in modules or not rest:
             owner, _, name = owner.rpartition(".")
             rest = f"{name}.{rest}" if rest else name
-        target = _resolve(rest, _bindings(modules[owner])) or target
-    return target
+        pending |= _resolve(rest, _bindings(modules[owner]))
+    return ends
 
 
 def toolkit_classes_with_a_core_base(root: Path) -> Violations:
@@ -356,11 +403,11 @@ def toolkit_classes_with_a_core_base(root: Path) -> Violations:
             if not isinstance(node, ast.ClassDef):
                 continue
             for base in node.bases:
-                target = _base_target(base, module, modules)
-                if target is None or _within(target, _LAYER) or _within(target, "qarp.errors"):
-                    continue
-                if _within(target, "qarp") or _within(target, "qarpx"):
-                    out.add((f"{module.name}:{node.name}", target))
+                for target in _base_targets(base, module, modules):
+                    if _within(target, "qarp.errors"):
+                        continue
+                    if _within(target, "qarp") or _within(target, "qarpx"):
+                        out.add((f"{module.name}:{node.name}", target))
     return out
 
 
@@ -440,6 +487,7 @@ CORE = {
         "from qarp._lazy import lazy_exports\n"
         '__all__: list[str] = ["Graph"]\n'
         "class Graph: ...\n"
+        "class Unlisted: ...\n"
         '__getattr__, __dir__ = lazy_exports(__name__, {"Hypergraph": ("._h", "h", "e")})\n'
     ),
     "_notes.py": 'NOTE = "qarp.toolkits.x is not used"\nREST = "....more"\n',
@@ -462,6 +510,7 @@ CLEAN_TOOLKIT = {
         "from qarp._lazy import lazy_exports\n"
         "from ._a import Model\n"
         '__all__ = ["Model"]\n'
+        '__getattr__, __dir__ = lazy_exports(__name__, {"Reader": ("._b", "pandas", "clean")})\n'
     ),
     "toolkits/clean/_a.py": (
         "import typing\n"
@@ -476,6 +525,7 @@ CLEAN_TOOLKIT = {
         "from qarp.toolkits.clean._b import Base\n"
         "from . import _b\n"
         'SUFFIX = ".csv"\n'
+        'PUBLIC = "qarp.blocks"\n'
         "class Model(Base): ...\n"
         "class Other(_b.Base): ...\n"
         "class Inner(_b.Outer.Inner): ...\n"
@@ -575,6 +625,13 @@ def test_a_toolkit_whose_name_starts_like_another_is_another(tmp_path):
         ("single.py", "", ("qarp.toolkits.single", "not a package")),
         ("_shared.py", "", ("qarp.toolkits._shared", "not a package")),
         ("__init__.py", "from qarp import errors", (_LAYER, "qarp.errors")),
+        ("__init__.py", "__import__('qarpx')", (_LAYER, "qarpx")),
+        ("__init__.py", "import_module('qarp.toolkits.clean')", (_LAYER, "qarp.toolkits.clean")),
+        (
+            "__init__.py",
+            "__getattr__, __dir__ = lazy(__name__, {'Model': ('.clean', 'd', 'e')})",
+            (_LAYER, "qarp.toolkits.clean"),
+        ),
     ],
 )
 def test_the_layer_holds_packages_and_imports_nothing(tmp_path, file, source, expected):
@@ -620,6 +677,17 @@ def test_a_toolkit_import_of_qarpx_is_reported(tmp_path, source, target):
             "qarp.operators.models.FermionOperator",
         ),
         ("from qarp import blocks\nblocks.Undeclared.x", "qarp.blocks.Undeclared.x"),
+        ("from qarp.graphs import Unlisted", "qarp.graphs.Unlisted"),
+        (
+            "from qarp._lazy import lazy_exports\n"
+            "lazy_exports(__name__, {'FermionOperator': ('qarp.operators.models', 'd', 'e')})",
+            "qarp.operators.models.FermionOperator",
+        ),
+        (
+            "from qarp import _lazy\n"
+            "_lazy.lazy_exports(__name__, {'Undeclared': ('....blocks', 'd', 'e')})",
+            "qarp.blocks.Undeclared",
+        ),
     ],
 )
 def test_a_toolkit_use_off_the_public_surface_is_reported(tmp_path, source, target):
@@ -731,3 +799,153 @@ def test_a_toolkit_directory_without_an_init_is_reported(tmp_path):
     root = _plant(tmp_path, CORE | CLEAN_TOOLKIT | {"toolkits/bare/_m.py": ""})
     (root / "qarp" / "toolkits" / "bare" / "__init__.py").unlink()
     assert layer_contents_other_than_toolkits(root) == {("qarp.toolkits.bare", "not a package")}
+
+
+@pytest.mark.parametrize(
+    "rebinding",
+    [
+        "def f():\n    from ._b import Base\n",
+        "def f():\n    Base = _b.Base\n",
+        "from ._b import Base\n",
+    ],
+)
+def test_a_later_binding_does_not_hide_a_core_base(tmp_path, rebinding):
+    """``Base`` names a core class where ``M`` is defined, whatever the name
+    is bound to afterwards or in another scope."""
+    source = f"from qarp.blocks import SimpleBlock as Base\nfrom . import _b\nclass M(Base): ...\n{rebinding}"
+    files = {"toolkits/bad/_m.py": source, "toolkits/bad/_b.py": "class Base: ...\n"}
+    root = _plant(tmp_path, CORE | CLEAN_TOOLKIT | files)
+    assert toolkit_classes_with_a_core_base(root) == {
+        ("qarp.toolkits.bad._m:M", "qarp.blocks.SimpleBlock")
+    }
+
+
+def test_a_later_binding_does_not_hide_a_private_path(tmp_path):
+    source = (
+        "from qarp import blocks\n"
+        "X = blocks._block.SimpleBlock\n"
+        "def f():\n"
+        "    from . import _b as blocks\n"
+    )
+    files = {"toolkits/bad/_m.py": source, "toolkits/bad/_b.py": ""}
+    root = _plant(tmp_path, CORE | CLEAN_TOOLKIT | files)
+    assert toolkit_uses_off_the_public_surface(root) == {
+        ("qarp.toolkits.bad._m", "qarp.blocks._block.SimpleBlock")
+    }
+
+
+def test_a_package_shadows_the_module_of_its_name(tmp_path):
+    """Python imports ``m/__init__.py`` when ``m.py`` sits beside it."""
+    files = {"toolkits/bad/m.py": "", "toolkits/bad/m/__init__.py": "import qarpx\n"}
+    root = _plant(tmp_path, CORE | CLEAN_TOOLKIT | files)
+    assert toolkit_references_to_qarpx(root) == {("qarp.toolkits.bad.m", "qarpx")}
+
+
+_LATE = "    def late(): ...\n"
+
+
+@pytest.mark.parametrize(
+    "models",
+    [
+        f"if sys.version_info >= (3, 12):\n{_LATE}",
+        f"if sys.version_info >= (3, 12):\n    pass\nelse:\n{_LATE}",
+        f"try:\n{_LATE}except ImportError:\n    pass\n",
+        f"try:\n    import fast\nexcept ImportError:\n{_LATE}",
+        f"try:\n    import fast\nexcept ImportError:\n    pass\nelse:\n{_LATE}",
+        f"try:\n    import fast\nfinally:\n{_LATE}",
+        f"with ctx():\n{_LATE}",
+    ],
+)
+def test_a_name_defined_under_a_module_level_block_is_defined(tmp_path, models):
+    files = {
+        "operators/models.py": f"import sys\n{models}",
+        "toolkits/t/_m.py": "from qarp.operators.models import late\n",
+    }
+    root = _plant(tmp_path, CORE | files)
+    assert toolkit_uses_off_the_public_surface(root) == set()
+
+
+@pytest.mark.parametrize("holder", ["def outer():\n", "class Outer:\n"])
+def test_a_name_defined_inside_a_function_or_a_class_is_not_the_modules(tmp_path, holder):
+    files = {
+        "operators/models.py": f"{holder}{_LATE}",
+        "toolkits/t/_m.py": "from qarp.operators.models import late\n",
+    }
+    root = _plant(tmp_path, CORE | files)
+    assert toolkit_uses_off_the_public_surface(root) == {
+        ("qarp.toolkits.t._m", "qarp.operators.models.late")
+    }
+
+
+def test_a_core_binding_is_kept_beside_one_that_sorts_before_it(tmp_path):
+    """``b`` is ``qarp.blocks`` at module level and ``numpy`` in ``f``: the core
+    path sorts last and counts all the same."""
+    source = (
+        "import qarp.blocks as b\n"
+        "PRIVATE = b._block\n"
+        "class M(b.SimpleBlock): ...\n"
+        "def f():\n"
+        "    import numpy as b\n"
+    )
+    root = _plant(tmp_path, CORE | CLEAN_TOOLKIT | {"toolkits/bad/_m.py": source})
+    assert toolkit_uses_off_the_public_surface(root) == {
+        ("qarp.toolkits.bad._m", "qarp.blocks._block")
+    }
+    assert toolkit_classes_with_a_core_base(root) == {
+        ("qarp.toolkits.bad._m:M", "qarp.blocks.SimpleBlock")
+    }
+
+
+def test_a_base_with_more_bindings_than_the_tree_has_modules_is_followed(tmp_path):
+    """The backend path sorts after the forty of the toolkit's own, so it is
+    the last one the walk reaches."""
+    names = "".join(f"class A{i}: ...\n" for i in range(40))
+    source = (
+        "".join(f"from ._b import A{i} as Base\n" for i in range(40))
+        + "from qarpx import Block as Base\nclass M(Base): ...\n"
+    )
+    files = {"toolkits/bad/_m.py": source, "toolkits/bad/_b.py": names}
+    root = _plant(tmp_path, CORE | files)
+    assert len(_modules(root)) < 40
+    assert toolkit_classes_with_a_core_base(root) == {("qarp.toolkits.bad._m:M", "qarpx.Block")}
+
+
+def test_a_lazy_export_resolves_against_the_package_it_names(tmp_path):
+    source = (
+        "from qarp._lazy import lazy_exports\n"
+        "lazy_exports('qarp.operators', {'FermionOperator': ('.models', 'd', 'e')})\n"
+    )
+    root = _plant(tmp_path, CORE | CLEAN_TOOLKIT | {"toolkits/bad/__init__.py": source})
+    assert toolkit_uses_off_the_public_surface(root) == {
+        ("qarp.toolkits.bad", "qarp.operators.models.FermionOperator")
+    }
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "lazy_exports(__name__, {'F': (SUB, 'd', 'e')})",
+        "lazy_exports(__name__, {'F': tuple(['.x', 'd', 'e'])})",
+        "lazy_exports(PACKAGE, {'F': ('.x', 'd', 'e')})",
+    ],
+)
+def test_a_toolkit_lazy_export_the_parser_cannot_read_is_an_error(tmp_path, call):
+    source = f"from qarp._lazy import lazy_exports\n{call}\n"
+    root = _plant(tmp_path, CORE | {"toolkits/bad/__init__.py": source})
+    with pytest.raises(ValueError, match="qarp.toolkits.bad"):
+        toolkit_uses_off_the_public_surface(root)
+
+
+def test_a_method_named_lazy_exports_is_not_the_helper(tmp_path):
+    source = (
+        "class C:\n    def lazy_exports(self, *a): ...\n    def f(self): self.lazy_exports(1, 2)\n"
+    )
+    root = _plant(tmp_path, CORE | CLEAN_TOOLKIT | {"toolkits/bad/_m.py": source})
+    assert toolkit_uses_off_the_public_surface(root) == set()
+
+
+def test_a_file_that_does_not_parse_is_named(tmp_path):
+    root = _plant(tmp_path, CORE | {"toolkits/bad/_m.py": "def broken(:\n"})
+    with pytest.raises(SyntaxError) as info:
+        toolkit_references_to_qarpx(root)
+    assert str(info.value.filename).endswith("toolkits/bad/_m.py")

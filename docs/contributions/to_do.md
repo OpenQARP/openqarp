@@ -172,6 +172,16 @@ a `0.x` minor with whatever else breaks then.
   arguments.  Start at `_placed_state` in
   `src/qarp/blocks/_primitives/iqpe_block.py` and the `target_qubits`
   assignments in `qpe_block.py`.
+- **Unanchored ignore patterns swallow packages of the same name.**
+  `.gitignore` lists `build/`, `dist/`, `eggs/`, `sdist/`, `wheels/`, `cover/`,
+  `env/`, `venv/` and `private/` without a leading slash, so they match at any
+  depth.  A package of that name under `src/qarp/`, such as a toolkit
+  `qarp.toolkits.env` or a subpackage `build`, is ignored by git without an
+  error (`git check-ignore src/qarp/toolkits/env/__init__.py` names
+  `.gitignore:46`), so it never reaches a commit, CI or a wheel.  Anchor the
+  patterns that mean a root directory (`/build/`, `/dist/`), or add a test
+  that every package under `src/qarp/` is tracked.  Start at `.gitignore:4`
+  and `:22-47`.
 - **A `CHANGELOG.md` line in the PR checklist.**  Nothing asks a PR for its
   `[Unreleased]` entry: `CONTRIBUTING.md` and the PR template do not mention
   the changelog, so a feature can merge without one and the release PR
