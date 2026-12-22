@@ -7,6 +7,32 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Extension contract: `Engine._default_gradient_method(prim)` is a documented
+  optional hook (§20).  An engine whose noise depends on the parameters, and
+  so declares only finite differences and SPSA, returns one of them, and
+  `run_gradient(method="default")` and `VQE(gradient=True)` then work on it.
+  The returned method must be declared, or `run_gradient` raises
+  `CapabilityError` as before.
+- `qarp.engines.exact_result(commands, n_qubits, *, simulator=None,
+  initial_state=None)`: the exact distribution of a circuit whose
+  measurements are all terminal, as `n_shots=qarp.EXACT` computes it.  It
+  raises `CapabilityError` on a true mid-circuit operation.
+- `gradient_options` on `VQE`, `QAOA`, `SSVQE`, `VQD`, `AdaptVQE`, `AdaptVQD`,
+  `PCE` and `cPCE` (and through `iterativePCE`'s PCE arguments), passed to `Engine.run_gradient` as `options`, for example
+  `{"fd_eps": 0.05}` for finite differences on a sampling engine.
+- Extension contract: §20's stable surface lists the `qarpx` names that
+  routing and compiling need — `RoutingOptions`, `RoutingResult`,
+  `qx.CompiledCircuit`, `Architecture`, and the members of `Transpiler`,
+  `Device` and `PauliChannelTable` that extensions read.
+
+### Changed
+
+- §14 says that `engine.noise_model` is the in-tree engines' attribute, read
+  by the base's noiseless guard, which an engine with its own noise model
+  does not reuse.
+
 ## [0.2.1] - 2026-12-21
 
 ### Added

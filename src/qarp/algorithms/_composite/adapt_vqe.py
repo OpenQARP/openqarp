@@ -1,5 +1,5 @@
 from copy import deepcopy
-from typing import List, Optional, Tuple, Union
+from typing import Any, List, Mapping, Optional, Tuple, Union
 
 import numpy as np
 from sympy import Symbol
@@ -10,7 +10,7 @@ from qarp.operators.functions import hermitian_conjugated
 from ..._types import Consumes
 from ...blocks import CompositeBlock, QarpBlock, TrotterAnsatzBlock
 from ...engines import Engine
-from ...engines._gradients import gradient_method_from_flag
+from ...engines._gradients import gradient_method_from_flag, gradient_options_for
 from ...optimizers import Optimizer, ScipyOptimizer
 from .. import PrimitiveAlgorithm, StateVector
 from . import VQE, CompositeAlgorithm
@@ -66,6 +66,7 @@ class AdaptVQE(AdaptAnsatzMixin, CompositeAlgorithm):
         convergence_thresh: float = 1e-6,
         primitive: Optional[PrimitiveAlgorithm] = None,
         engine: Optional[Engine] = None,
+        gradient_options: Optional[Mapping[str, Any]] = None,
     ):
         """Adaptive Derivative-Assembled Pseudo-Trotter Variational Quantum Eigensolver (ADAPT-VQE).
 
@@ -81,6 +82,8 @@ class AdaptVQE(AdaptAnsatzMixin, CompositeAlgorithm):
             optimizer: Optimizer for parameter optimization (defaults to Scipy's conjugate gradient).
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, such as
+                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
             verbose: Whether to print progress information.
             diminishing: Whether to remove operators from pool after selection.
             exc_per_iter: Number of operators to add per iteration.
@@ -101,6 +104,7 @@ class AdaptVQE(AdaptAnsatzMixin, CompositeAlgorithm):
         self.optimizer = optimizer
         self.gradient_method = gradient_method_from_flag(gradient)
         self.gradient = self.gradient_method is not None
+        self.gradient_options = gradient_options_for(self.gradient_method, gradient_options)
         self.verbose = verbose
         self.diminishing = diminishing
         self.exc_per_iter = exc_per_iter
@@ -229,6 +233,7 @@ class AdaptVQE(AdaptAnsatzMixin, CompositeAlgorithm):
             initial_parameters=symbol_values_ordered,
             primitive=deepcopy(self.primitive),
             gradient=self.gradient_method or False,
+            gradient_options=self.gradient_options,
             verbose=False,
             engine=self.engine,
             optimizer=self.optimizer,

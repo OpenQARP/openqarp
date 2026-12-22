@@ -2,6 +2,7 @@
 
 from ._cudaq_engine import CudaqEngine
 from ._engine import CompiledCircuit, Engine
+from ._exact import exact_result
 from ._oqtopus._engine import OqtopusEngine
 from ._oqtopus._transport import (
     LocalOqtopusTransport,
@@ -21,4 +22,5 @@ __all__ = [
     "QarpEngine",
     "RemoteOqtopusTransport",
     "Runnable",
+    "exact_result",
 ]

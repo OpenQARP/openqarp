@@ -1,5 +1,5 @@
 from copy import deepcopy
-from typing import Any, Dict, Iterable, List, Optional, Self, Sequence, Union, cast
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Self, Sequence, Union, cast
 
 import numpy as np
 from sympy import Symbol
@@ -8,7 +8,7 @@ from qarp.operators import QubitOperator
 
 from ...blocks import AnyBlock, QarpBlock
 from ...engines import Engine
-from ...engines._gradients import gradient_method_from_flag
+from ...engines._gradients import gradient_method_from_flag, gradient_options_for
 from ...optimizers import Optimizer, ScipyOptimizer
 from .. import PrimitiveAlgorithm, StateVector
 from . import CompositeAlgorithm
@@ -84,6 +84,7 @@ class VQD(CompositeAlgorithm):
         optimizer: Optional[Optimizer] = None,
         primitive: Optional[PrimitiveAlgorithm] = None,
         engine: Optional[Engine] = None,
+        gradient_options: Optional[Mapping[str, Any]] = None,
     ):
         """Variational Quantum Deflation (VQD) algorithm for computing excited states.
 
@@ -104,6 +105,8 @@ class VQD(CompositeAlgorithm):
             verbose: Whether to print progress information during optimization.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, such as
+                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
             optimizer: Classical optimizer for parameter updates (defaults to Scipy's conjugate gradient).
             primitive: Algorithm for computing expectation values and overlaps between states.
             engine: Execution engine for running quantum circuits.
@@ -127,6 +130,7 @@ class VQD(CompositeAlgorithm):
         self.kets = kets
         self.verbose = verbose
         self.gradient_method = gradient_method_from_flag(gradient)
+        self.gradient_options = gradient_options_for(self.gradient_method, gradient_options)
         self.gradient = self.gradient_method is not None
         self.optimizer = optimizer
         self.iter = 0
@@ -207,7 +211,9 @@ class VQD(CompositeAlgorithm):
 
     def objective_gradient(self, theta: Iterable[float]):
         p = self._parameter_map(theta)
-        term_gradients = self.engine.run_gradient(p, method=self.gradient_method or "default")
+        term_gradients = self.engine.run_gradient(
+            p, method=self.gradient_method or "default", options=self.gradient_options
+        )
         grads = np.array(np.real(term_gradients[0]), dtype=float)
         if self.iter == 0:
             return grads

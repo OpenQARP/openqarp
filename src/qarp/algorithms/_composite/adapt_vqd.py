@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from copy import deepcopy
-from typing import Any, List, Optional, Tuple, Union, cast
+from typing import Any, List, Mapping, Optional, Tuple, Union, cast
 
 import numpy as np
 from sympy import Symbol
@@ -11,7 +11,7 @@ from qarp.operators.functions import hermitian_conjugated
 from ..._types import Consumes
 from ...blocks import AnyBlock, QarpBlock
 from ...engines import Engine
-from ...engines._gradients import gradient_method_from_flag
+from ...engines._gradients import gradient_method_from_flag, gradient_options_for
 from ...optimizers import Optimizer, ScipyOptimizer
 from .. import PrimitiveAlgorithm, StateVector
 from . import CompositeAlgorithm
@@ -37,6 +37,7 @@ class AdaptVQD(AdaptAnsatzMixin, CompositeAlgorithm):
         gradient_thresh=1e-7,
         primitive: Optional[PrimitiveAlgorithm] = None,
         engine: Optional[Engine] = None,
+        gradient_options: Optional[Mapping[str, Any]] = None,
     ):
         """Adaptive Variational Quantum Deflation (ADAPT-VQD) algorithm for finding excited states.
 
@@ -53,6 +54,8 @@ class AdaptVQD(AdaptAnsatzMixin, CompositeAlgorithm):
             betas: Penalty parameters for orthogonality constraints with each orthogonal state.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, such as
+                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
             optimizer: Optimizer for parameter optimization (defaults to Scipy's conjugate gradient).
             diminishing: Whether to remove operators from pool after selection.
             exc_per_iter: Number of operators to add per iteration.
@@ -100,6 +103,7 @@ class AdaptVQD(AdaptAnsatzMixin, CompositeAlgorithm):
         self.iter = 0
         self.ansatz_parameters: list[float] = []
         self.gradient_method = gradient_method_from_flag(gradient)
+        self.gradient_options = gradient_options_for(self.gradient_method, gradient_options)
         self.gradient = self.gradient_method is not None
 
     def build(self):
@@ -293,7 +297,7 @@ class AdaptVQD(AdaptAnsatzMixin, CompositeAlgorithm):
         def vqd_gradient(x):
             pars = dict(zip(self.ansatz_symbols, x, strict=True))
             term_gradients = self.engine.run_gradient(
-                pars, method=self.gradient_method or "default"
+                pars, method=self.gradient_method or "default", options=self.gradient_options
             )
             grads = np.array(np.real(term_gradients[0]), dtype=float)
             return grads + deflation_gradient(

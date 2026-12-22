@@ -263,7 +263,8 @@ class Engine(ABC):
     * ``_sweep(primitives, compiled_per_prim, param_sets, shots_override)``
       (required) — ``results[set][prim]``, each set as ``_dispatch_one``.
     * ``_post_compile_check``, ``_pre_run``, ``_pre_dispatch_check``,
-      ``_routed``, ``_host_statevector_simulator`` — optional, see each.
+      ``_routed``, ``_host_statevector_simulator``,
+      ``_default_gradient_method`` — optional, see each.
     * Capabilities: ``provides_amplitudes``, ``supported_consumes``,
       ``supports_initial_state``, ``supports_cbit_readout``,
       ``gradient_methods``, ``resource_modeler()``.
@@ -369,9 +370,10 @@ class Engine(ABC):
           "squared_overlap"``); every other primitive — the value ``run()``
           returns.
 
-        ``method``: ``"default"`` (this engine's policy — adjoint where
-        eligible on QarpEngine, parameter shift otherwise; may change between
-        releases), ``"adjoint"``, ``"parameter-shift"``, ``"finite-diff"``
+        ``method``: ``"default"`` (this engine's policy, from
+        ``_default_gradient_method`` — adjoint where eligible on QarpEngine,
+        parameter shift otherwise; may change between releases; its
+        ``options`` are those of the method it resolves to), ``"adjoint"``, ``"parameter-shift"``, ``"finite-diff"``
         (``options``: ``fd_eps``, ``fd_order`` 1|2), ``"spsa"`` (``options``:
         ``spsa_c0``, ``num_spsa``, ``spsa_seed``).  An unknown name is a
         ``ValueError``; a method this engine does not declare in
@@ -388,8 +390,10 @@ class Engine(ABC):
         return resolve_method(self, prim, method)
 
     def _default_gradient_method(self, prim: Runnable) -> str:
-        """The ``"default"`` policy: adjoint when this engine has it and the
-        primitive is eligible, else parameter shift."""
+        """Extension hook (optional, §20): the method ``"default"`` resolves to
+        for ``prim``; it must be in ``gradient_methods``.  The base picks adjoint
+        when this engine has it and the primitive is eligible, else parameter
+        shift."""
         from ._gradients import adjoint_eligible
 
         if (

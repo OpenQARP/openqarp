@@ -49,11 +49,14 @@ An extension may rely on:
   ``commands``, ``n_qubits``, ``stamp``, ``layout``, ``program``,
   ``parametric``, ``bound`` and ``mid_circuit``;
 - from ``qarpx``: ``Command``, ``GateType``, ``substitute_all``,
-  ``Transpiler``, ``GateSet`` and the named gate sets, ``route``,
-  ``compile_for_device``, ``reindex_sampling_result``, ``SamplingResult`` and
-  its constructor, ``Param`` (``value``, ``is_symbolic``, ``is_concrete``), the
+  ``Transpiler`` (``transpile``, ``transpile_and_optimize``), ``GateSet`` and
+  the named gate sets, ``route`` with ``RoutingOptions`` and ``RoutingResult``,
+  ``compile_for_device`` and the ``qx.CompiledCircuit`` it returns,
+  ``Architecture``, ``reindex_sampling_result``, ``SamplingResult`` and its
+  constructor, ``Param`` (``value``, ``is_symbolic``, ``is_concrete``), the
   ``QarpSimulator()`` constructor and ``QarpSimulator.run`` / ``batch_run`` /
-  ``statevector``, ``PauliChannelTable``, ``NoiseModel`` and ``Device``.
+  ``statevector``, ``PauliChannelTable`` (``two_qubit``, ``+``), ``NoiseModel``
+  and ``Device`` with its members.  §20 lists the members of each.
 
 Anything else may change in a patch release.  In particular, every underscored
 member of ``Engine`` not named below is internal.
@@ -130,15 +133,8 @@ It handles the two cases a counts primitive asks for: finite shots, and
    import numpy as np
 
    import qarpx as qx
-   from qarp import Consumes, ExactResult, Shots
-   from qarp.engines import Engine
-
-
-   def exact_result(sim, commands, n_qubits):
-       unitary = [c for c in commands if c.gate not in (qx.GateType.Measure, qx.GateType.Barrier)]
-       probs = np.abs(sim.statevector(unitary, n_qubits)) ** 2
-       (keys,) = np.nonzero(probs > 1e-12)
-       return ExactResult(n_qubits=n_qubits, keys=keys.astype(np.int64), probs=probs[keys])
+   from qarp import Consumes, Shots
+   from qarp.engines import Engine, exact_result
 
 
    class MinimalEngine(Engine):
@@ -182,7 +178,7 @@ It handles the two cases a counts primitive asks for: finite shots, and
            if params and circuit.parametric:
                commands = qx.substitute_all(commands, dict(params))
            if n_shots is Shots.EXACT:
-               return exact_result(self._sim, commands, circuit.n_qubits)
+               return exact_result(commands, circuit.n_qubits, simulator=self._sim)
            return self._sim.run(commands, circuit.n_qubits, n_shots, seed)
 
 ``run()`` and ``batch_run()`` share ``_evaluate``: ``run()`` is a sweep over one
@@ -255,7 +251,11 @@ Capabilities
   shift, finite differences and SPSA need nothing beyond ``_sweep``.
   Parameter shift assumes that the noise does not depend on the shifted
   parameters; an engine whose noise does declares only ``"finite-diff"`` and
-  ``"spsa"``.
+  ``"spsa"``, and overrides ``_default_gradient_method(prim)`` to return one of
+  them, so ``run_gradient(method="default")`` and ``VQE(gradient=True)`` work.
+- An engine whose noise is its own model, not a ``qx.NoiseModel``, does not
+  call it ``noise_model``: the base reads that attribute to tell users how to
+  make an engine noiseless.
 - ``supports_initial_state`` and ``_host_statevector_simulator`` enable
   primitives that seed the register and algorithms that read the
   statevector, such as ``QITE``.

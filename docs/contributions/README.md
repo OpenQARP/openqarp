@@ -145,6 +145,7 @@ something else, parked until they are picked up.
 |---|---|
 | [`batch_run_no_implicit_rebuild_plan.md`](batch_run_no_implicit_rebuild_plan.md) | `Engine.batch_run` reuses the prior build by default and raises on a primitive that was never built |
 | [`compiled_backend_stubs_plan.md`](compiled_backend_stubs_plan.md) | Ship type stubs for `qarpx` and type-check `qarp` against them |
+| [`extension_contract_gaps_plan.md`](extension_contract_gaps_plan.md) | Five extension-contract gaps: a default-gradient hook, the `qarpx` surface list, the noise handle, a public `exact_result`, `gradient_options` on variational algorithms |
 | [`extension_contract_plan.md`](extension_contract_plan.md) | Extension contract: documented engine hooks, a per-instruction Pauli hook, a conformance kit and a template |
 | [`iqpe_plan.md`](iqpe_plan.md) | Iterative phase estimation as a classical loop or one dynamic circuit; `Sampler` reads the classical register |
 | [`lazy_circuit_derivation_plan.md`](lazy_circuit_derivation_plan.md) | Primitives derive circuits lazily; declared structure planned inside `Engine.build`; `Target` below the engine layer |

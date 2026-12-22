@@ -6,13 +6,9 @@ It imports only public names and the §20 extension hooks, never a private
 engines in ``tests/test_testing/test_engine_checks.py``.
 """
 
-import numpy as np
-
 import qarpx as qx
-from qarp import EXACT, ExactResult
-from qarp.engines import Engine
-
-_TERMINAL = (qx.GateType.Measure, qx.GateType.Barrier)
+from qarp import EXACT
+from qarp.engines import Engine, exact_result
 
 
 class MinimalEngine(Engine):
@@ -30,10 +26,7 @@ class MinimalEngine(Engine):
     def _simulate(self, commands, n_qubits, n_shots, seed):
         if n_shots is not EXACT:
             return self._sim.run(commands, n_qubits, n_shots, seed)
-        stripped = [c for c in commands if c.gate not in _TERMINAL]
-        probs = np.abs(np.asarray(self._sim.statevector(stripped, n_qubits))) ** 2
-        (keys,) = np.nonzero(probs > 1e-12)
-        return ExactResult(n_qubits=n_qubits, keys=keys.astype(np.int64), probs=probs[keys])
+        return exact_result(commands, n_qubits, simulator=self._sim)
 
     def _circuit_results(self, compiled, params, ordinal, n_shots):
         """One result per circuit, in ``compiled`` order."""

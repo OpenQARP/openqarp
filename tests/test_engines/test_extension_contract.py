@@ -3,11 +3,15 @@
 ``MinimalEngine`` (``tests/minimal_engine.py``) is built from public names
 and the §20 hooks only.  Oracles: analytic values (through ``check_engine``,
 whose own failures are pinned in ``tests/test_testing``), the H₂ FCI energy
-from ``scipy.sparse.linalg.eigsh``, and the §20 hook table itself.
+from ``scipy.sparse.linalg.eigsh``, the central difference of ``cos``, the §20
+hook table, and §20's ``qarpx`` list against the committed stub.
 """
 
+import ast
 import dataclasses
 import inspect
+import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -15,9 +19,11 @@ from scipy.sparse.linalg import eigsh
 
 import qarpx as qx
 from qarp import EXACT, Shots
-from qarp.algorithms import VQE, PauliAveraging, Sampler
+from qarp.algorithms import VQE, PauliAveraging, Sampler, StateVector
 from qarp.blocks import SimpleBlock
-from qarp.engines import CompiledCircuit, Engine
+from qarp.engines import CompiledCircuit, Engine, QarpEngine
+from qarp.errors import CapabilityError
+from qarp.operators import QubitOperator
 from qarp.testing import check_engine
 from tests.minimal_engine import MinimalEngine
 
@@ -49,6 +55,7 @@ HOOKS = {
     "_pre_run": [],
     "_pre_dispatch_check": [("prim", False, _EMPTY)],
     "_routed": [],
+    "_default_gradient_method": [("prim", False, _EMPTY)],
     "_host_statevector_simulator": [("n_qubits", False, _EMPTY)],
     "resource_modeler": [],
     "_circuit_seed": [("ordinal", False, _EMPTY)],
@@ -90,6 +97,152 @@ def test_capability_defaults_are_pinned():
     assert Engine.gradient_methods == frozenset()
     assert isinstance(inspect.getattr_static(Engine, "provides_amplitudes"), property)
     assert [f.name for f in dataclasses.fields(CompiledCircuit)] == COMPILED_CIRCUIT_FIELDS
+
+
+# ── §20's qarpx surface ────────────────────────────────────────────────────
+
+STUB = Path(__file__).resolve().parents[2] / "src" / "qarpx" / "python" / "qarpx.pyi"
+# Every name §20 lists from ``qarpx``, with the members it names; a constructor
+# is ``__init__``, "+" and "len" are ``__add__`` and ``__len__``.  §20 names no
+# individual gate set.
+ROUTING_FIELDS = ("commands", "initial_logical_to_physical", "final_logical_to_physical")
+QARPX_SURFACE = {
+    "Command": (
+        "__init__",
+        "gate",
+        "qubits",
+        "cbits",
+        "params",
+        "condition_bits",
+        "is_parametric",
+    ),
+    "GateType": (),
+    "substitute_all": (),
+    "GateSet": (),
+    "reindex_sampling_result": (),
+    "SamplingResult": ("__init__",),
+    "Param": ("value", "is_symbolic", "is_concrete"),
+    "QarpSimulator": ("__init__", "run", "batch_run", "statevector"),
+    "NoiseModel": (),
+    "Transpiler": ("__init__", "transpile", "transpile_and_optimize"),
+    "route": (),
+    "RoutingOptions": ("__init__", "arch", "directedness", "initial_mapping"),
+    "RoutingResult": ROUTING_FIELDS,
+    "compile_for_device": (),
+    "CompiledCircuit": ROUTING_FIELDS,
+    "Architecture": ("__init__", "n_qubits", "edges"),
+    "PauliChannelTable": ("__init__", "two_qubit", "__add__", "__len__"),
+    "Device": (
+        "__init__",
+        "n_qubits",
+        "architecture",
+        "noise_model",
+        "gate_set",
+        "directedness",
+        "check_fits",
+    ),
+}
+
+
+def _stub_members() -> dict[str, set[str]]:
+    """Top-level stub names, each with the names defined in its class body."""
+    members: dict[str, set[str]] = {}
+    for node in ast.parse(STUB.read_text()).body:
+        if isinstance(node, ast.ClassDef):
+            body = set()
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    body.add(item.name)
+                elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                    body.add(item.target.id)
+            members[node.name] = body
+        elif isinstance(node, ast.FunctionDef):
+            members[node.name] = set()
+    return members
+
+
+@pytest.mark.parametrize("name", sorted(QARPX_SURFACE))
+def test_qarpx_surface_names_exist_in_the_stub_and_the_module(name):
+    stub = _stub_members()
+    assert name in stub, f"qx.{name} is in §20's list but not in the stub"
+    missing = [m for m in QARPX_SURFACE[name] if m not in stub[name]]
+    assert not missing, f"qx.{name} lacks {missing} in the stub"
+    live = getattr(qx, name)
+    assert [m for m in QARPX_SURFACE[name] if not hasattr(live, m)] == []
+
+
+# ── the "default" gradient hook ────────────────────────────────────────────
+
+_THETA, _FD_EPS = 0.7, 0.1
+
+
+def _cos_theta(n_shots=EXACT) -> PauliAveraging:
+    """⟨Z⟩ = cos θ on Ry(θ)|0⟩."""
+    ket = SimpleBlock(1)
+    ket.ry(0, qx.Param.symbol("theta"))
+    return PauliAveraging(operator=QubitOperator("Z0"), ket=ket, n_shots=n_shots)
+
+
+class _FiniteDiffEngine(MinimalEngine):
+    """An engine whose gradient is biased under parameter shift."""
+
+    gradient_methods = frozenset({"finite-diff"})
+
+    def _default_gradient_method(self, prim):
+        return "finite-diff"
+
+
+class _UndeclaredDefaultEngine(_FiniteDiffEngine):
+    def _default_gradient_method(self, prim):
+        return "parameter-shift"
+
+
+def test_default_resolves_through_the_hook():
+    engine, prim = _FiniteDiffEngine(), _cos_theta()
+    engine.build([prim])
+    assert engine.resolve_gradient_method(prim, "default") == "finite-diff"
+    (grad,) = engine.run_gradient({"theta": _THETA}, method="default")
+    # Truncation ε²·|f‴|/6 at the default step ε = 1e-5, plus rounding ~1e-15/ε.
+    eps = 1e-5
+    bound = eps**2 * abs(math.sin(_THETA)) / 6 + 1e-15 / eps
+    assert abs(grad[0] + math.sin(_THETA)) <= bound
+
+
+def test_default_takes_the_options_of_the_method_it_resolves_to():
+    engine = _FiniteDiffEngine()
+    engine.build([_cos_theta()])
+    (grad,) = engine.run_gradient({"theta": _THETA}, method="default", options={"fd_eps": _FD_EPS})
+    # The exact central difference of cos at the given step, not at the default.
+    central = -math.sin(_THETA) * math.sin(_FD_EPS) / _FD_EPS
+    assert grad[0] == pytest.approx(central, abs=1e-12)
+
+
+def test_default_needs_the_hook_on_a_finite_difference_engine():
+    class _NoHook(MinimalEngine):
+        gradient_methods = frozenset({"finite-diff"})
+
+    engine = _NoHook()
+    engine.build([_cos_theta()])
+    with pytest.raises(CapabilityError, match="'parameter-shift'"):
+        engine.run_gradient({"theta": _THETA}, method="default")
+
+
+def test_a_hook_returning_an_undeclared_method_is_refused():
+    engine = _UndeclaredDefaultEngine()
+    engine.build([_cos_theta()])
+    with pytest.raises(CapabilityError, match="no 'parameter-shift' gradient"):
+        engine.run_gradient({"theta": _THETA}, method="default")
+
+
+def test_qarp_engine_default_is_unchanged():
+    engine = QarpEngine()
+    ket = SimpleBlock(1)
+    ket.ry(0, qx.Param.symbol("theta"))
+    exact = StateVector(ket=ket, operator=QubitOperator("Z0"))
+    sampled = _cos_theta(n_shots=1000)
+    engine.build([exact, sampled])
+    assert engine.resolve_gradient_method(exact, "default") == "adjoint"
+    assert engine.resolve_gradient_method(sampled, "default") == "parameter-shift"
 
 
 # ── Engine.__init__ ────────────────────────────────────────────────────────

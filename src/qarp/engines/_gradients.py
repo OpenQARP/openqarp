@@ -49,6 +49,21 @@ _OPTIONS: dict[str, frozenset[str]] = {
 Stencil = list[tuple[dict[str, float], float]]
 
 
+def gradient_options_for(
+    method: Optional[str], options: Optional[Mapping[str, Any]]
+) -> Optional[dict[str, Any]]:
+    """A variational algorithm's ``gradient_options``: a copy, or None.
+
+    ``ValueError`` when options come without a gradient method.  Option names
+    are checked by ``run_gradient`` against the method ``"default"`` resolves to,
+    so a typo fails at the first gradient call."""
+    if options is None:
+        return None
+    if method is None:
+        raise ValueError("gradient_options needs a gradient: pass gradient=True or a method name")
+    return dict(options)
+
+
 def gradient_method_from_flag(gradient: Any) -> Optional[str]:
     """``VQA(gradient=...)`` coercion: ``True`` → ``"default"``, ``False`` →
     ``None``, a registry string → itself.  Typos fail here, at construction."""
@@ -112,6 +127,20 @@ def _validate_options(method: str, options: Mapping) -> None:
         )
 
 
+def _validate_resolved_options(methods: Sequence[str], options: Mapping) -> None:
+    """``"default"``'s options, checked against the methods it resolved to.
+    At most one of them is not adjoint, and only that one reads options."""
+    allowed = frozenset().union(*(_OPTIONS.get(m, frozenset()) for m in methods))
+    bad = sorted(set(options) - allowed)
+    if bad:
+        names = ", ".join(repr(m) for m in methods) or "no method"
+        raise ValueError(
+            f"options {bad} are not valid for gradient method 'default', which "
+            f"resolved to {names}"
+            + (f"; it accepts {sorted(allowed)}." if allowed else "; it takes no options.")
+        )
+
+
 def _complex_output(prim) -> bool:
     """dtype by *target*, never by the numeric type of one evaluation."""
     target = getattr(prim, "target", None)
@@ -140,7 +169,8 @@ def compute_gradients(
     """Body of ``Engine.run_gradient`` — see its docstring for the contract."""
     _check_method_name(method)
     opts = dict(options or {})
-    _validate_options(method, opts)
+    if method != "default":
+        _validate_options(method, opts)
     params = _coerce_params(params)
     symbol_names = list(params.keys())
     engine._reject_bound(symbol_names)
@@ -151,6 +181,8 @@ def compute_gradients(
         engine._validate_primitive(prim)
         engine._pre_dispatch_check(prim)
     resolved = [engine.resolve_gradient_method(prim, method) for prim in prims]
+    if method == "default":
+        _validate_resolved_options(sorted(set(resolved)), opts)
 
     grads: list[np.ndarray] = [
         np.zeros(len(symbol_names), dtype=complex if _complex_output(p) else float) for p in prims

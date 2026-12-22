@@ -294,3 +294,13 @@ a `0.x` minor with whatever else breaks then.
   that samples exactly but has no amplitudes is refused `PauliShadow`.  A
   declared `noiseless` capability, defaulting to `provides_amplitudes`, would
   lift this without breaking an existing engine.
+- **An unrecorded `Measure` means two things.**  A `Measure` with no cbit
+  is a no-op on `QarpSimulator.run`'s terminal-measurement fast path and in
+  `statevector`, but the per-shot path projects on it (`qarp_simulator.cpp`
+  around the per-shot `Measure` branch skips only the cbit write).  So
+  `H, Measure(q) without cbit, H` gives `|0⟩` on the fast path and 50/50 once
+  anything else forces the per-shot path.  §8 calls such a `Measure`
+  malformed, and its note that the amplitude views reject any `Measure` is
+  inaccurate.  Pick one meaning — reject it at validation, or treat it as
+  dephasing everywhere and count it as a true mid-circuit operation in
+  `_find_true_mcm` — and fix §8.

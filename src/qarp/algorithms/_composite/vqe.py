@@ -1,4 +1,4 @@
-from typing import Optional, Sequence, Union
+from typing import Any, Mapping, Optional, Sequence, Union
 
 import numpy as np
 
@@ -23,6 +23,7 @@ class VQE(VQA):
         primitive: Optional[PrimitiveAlgorithm] = None,
         engine: Optional[Engine] = None,
         save_energy_history: bool = False,
+        gradient_options: Optional[Mapping[str, Any]] = None,
     ):
         """Variational Quantum Eigensolver (VQE) for finding ground state energies.
 
@@ -38,6 +39,8 @@ class VQE(VQA):
             initial_parameters: Starting parameters for optimization. If None, initialized randomly.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, such as
+                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
             optimizer: Classical optimizer for parameter updates (defaults to Scipy's conjugate gradient).
             verbose: Whether to print progress information during optimization.
             primitive: Algorithm for computing expectation values.
@@ -61,4 +64,5 @@ class VQE(VQA):
             primitive=primitive,
             engine=engine,
             save_energy_history=save_energy_history,
+            gradient_options=gradient_options,
         )
