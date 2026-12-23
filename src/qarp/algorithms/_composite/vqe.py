@@ -39,8 +39,10 @@ class VQE(VQA):
             initial_parameters: Starting parameters for optimization. If None, initialized randomly.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
-            gradient_options: Options for ``Engine.run_gradient``, such as
-                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             optimizer: Classical optimizer for parameter updates (defaults to Scipy's conjugate gradient).
             verbose: Whether to print progress information during optimization.
             primitive: Algorithm for computing expectation values.

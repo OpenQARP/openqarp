@@ -1,7 +1,8 @@
 """``qarp.engines.exact_result``: the exact Born distribution of a circuit
 with terminal measurements, against a numpy statevector of the unitary prefix.
 
-Distributions are pruned below ~1e-12, so probabilities compare at 1e-10.
+Each probability below 1e-12 is pruned, so a total falls short of 1 by at most
+2**n_qubits * 1e-12; probabilities compare at 1e-10.
 """
 
 import math
@@ -113,6 +114,18 @@ def assert_same(got, want):
         assert abs(got[key] - p) <= ATOL, (key, got[key], p)
 
 
+class _FakeSimulator:
+    """Returns a fixed vector and records what it was asked to simulate."""
+
+    def __init__(self, vector):
+        self.vector = np.asarray(vector, dtype=complex)
+        self.calls = []
+
+    def statevector(self, commands, n_qubits, **kwargs):
+        self.calls.append(([c.gate for c in commands], n_qubits, kwargs))
+        return self.vector
+
+
 # The four surviving outcomes have distinct probabilities, so a bit-order
 # error shows; qubit 2 ends as NOT qubit 1, so the other four are pruned.
 PREFIX = [("ry", 0, 0.7), ("cx", 0, 1), ("ry", 1, 1.9), ("t", 1), ("h", 0), ("rz", 0, 0.4)]
@@ -159,6 +172,21 @@ def test_pruned_keys_are_sorted_int64():
     assert list(result.keys) == sorted(numpy_born(n, PREFIX))
 
 
+def test_each_outcome_below_the_cut_is_pruned_on_its_own():
+    # sin²(θ/2) = 1e-4 on qubits 1-9 and 1.002e-4 on qubit 0: three-ones outcomes
+    # sit at 0.9993e-12 without qubit 0 and 1.0013e-12 with it, either side of the cut.
+    n = 10
+    specs = [("ry", q, 2 * math.asin(math.sqrt(1.002e-4 if q == 0 else 1e-4))) for q in range(n)]
+    probs = np.abs(numpy_state(n, specs)) ** 2
+    pruned = probs[probs <= 1e-12]
+    assert pruned.size == 932
+    assert np.count_nonzero((probs > 1e-12) & (probs < 1.01e-12)) == 36
+    got = as_dict(exact_result(build_commands(n, specs), n))
+    assert_same(got, numpy_born(n, specs))
+    # The kept probabilities are not renormalised: the shortfall is the pruned mass.
+    assert 1 - sum(got.values()) == pytest.approx(pruned.sum(), abs=1e-14)
+
+
 # ── true mid-circuit operations ─────────────────────────────────────────────
 
 
@@ -198,6 +226,20 @@ def test_rejects_true_mid_circuit_operation(case):
         exact_result(cmds, n)
 
 
+@pytest.mark.parametrize(
+    "spec, widest",
+    [(("x", 3), 3), (("x", 40), 40), (("cx", 0, 3), 3), (("cx", 3, 0), 3), (("mu", 3), 3)],
+    ids=["just_above", "far_above", "cx_target", "cx_control", "terminal_measure"],
+)
+def test_rejects_a_command_outside_the_register(spec, widest):
+    # A fake simulator: QarpSimulator writes out of bounds on such a stream.
+    fake = _FakeSimulator(np.array([1, 0, 0, 0, 0, 0, 0, 0]))
+    cmds = build_commands(3, [("h", 0), spec])
+    with pytest.raises(ValueError, match=f"qubit {widest}, outside n_qubits=3"):
+        exact_result(cmds, 3, simulator=fake)
+    assert fake.calls == []
+
+
 # ── initial_state ───────────────────────────────────────────────────────────
 
 
@@ -220,18 +262,6 @@ def test_initial_state_is_lsb():
 
 
 # ── simulator= ──────────────────────────────────────────────────────────────
-
-
-class _FakeSimulator:
-    """Returns a fixed vector and records what it was asked to simulate."""
-
-    def __init__(self, vector):
-        self.vector = np.asarray(vector, dtype=complex)
-        self.calls = []
-
-    def statevector(self, commands, n_qubits, **kwargs):
-        self.calls.append(([c.gate for c in commands], n_qubits, kwargs))
-        return self.vector
 
 
 def test_simulator_argument_is_used_with_measures_stripped():

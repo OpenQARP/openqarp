@@ -68,6 +68,20 @@ a `0.x` minor with whatever else breaks then.
   `PauliChannelTable` always takes the trajectory path, so this now reaches
   any table user.  Name one convention in §20, and let `check_engine` check
   it: today it asks only that two sets differ.
+- **An unrecorded `Measure` means two things.**  A `Measure` with no cbit
+  is a no-op on `QarpSimulator.run`'s terminal-measurement fast path, in
+  `statevector`, in `exact_result` and at `n_shots=EXACT`, but the per-shot
+  path projects on it: `apply_command_trajectory`
+  (`src/qarpx/src/simulator/qarp_simulator.cpp`, around lines 627–657) skips
+  only the cbit write.  Commands from `first_trajectory_index` on run
+  per-shot, so `H, Measure(q) without cbit, H` gives `|0⟩` alone, `|0⟩`
+  with a `Reset` after it, and 50/50 with a `Reset` before it or with any
+  active noise model or channel table.  §8 calls such a `Measure` malformed,
+  and its note that the amplitude views reject any `Measure` is wrong for
+  this case.  Either fix changes results that run today: reject it at
+  validation, or treat it as dephasing everywhere, which means counting it
+  in the C++ `needs_trajectory` and `measurements_are_terminal`, in
+  `_MCM_GATES` / `_find_true_mcm`, and in `exact_result`.  Fix §8 with it.
 
 ## Additive, no window needed
 
@@ -294,13 +308,40 @@ a `0.x` minor with whatever else breaks then.
   that samples exactly but has no amplitudes is refused `PauliShadow`.  A
   declared `noiseless` capability, defaulting to `provides_amplitudes`, would
   lift this without breaking an existing engine.
-- **An unrecorded `Measure` means two things.**  A `Measure` with no cbit
-  is a no-op on `QarpSimulator.run`'s terminal-measurement fast path and in
-  `statevector`, but the per-shot path projects on it (`qarp_simulator.cpp`
-  around the per-shot `Measure` branch skips only the cbit write).  So
-  `H, Measure(q) without cbit, H` gives `|0⟩` on the fast path and 50/50 once
-  anything else forces the per-shot path.  §8 calls such a `Measure`
-  malformed, and its note that the amplitude views reject any `Measure` is
-  inaccurate.  Pick one meaning — reject it at validation, or treat it as
-  dephasing everywhere and count it as a true mid-circuit operation in
-  `_find_true_mcm` — and fix §8.
+- **Qubit bounds in the simulator kernels.**  `QarpSimulator.statevector`
+  and `run` do not check command qubits against `n_qubits`: a qubit just
+  read out of bounds, so a qubit above the register gives wrong results or
+  a crash: an `H` on qubit 3 of one qubit gives a `statevector` of norm
+  0.5 in one run and kills the process in others, and qubit 30 of two
+  segfaults.  `exact_result` checks in Python; the kernels should raise
+  `ValueError` themselves, so every caller is covered.
+- **The extensions guide's code blocks never run in CI.**  The docs checks
+  resolve imports and run ruff's undefined-name check only, so the example
+  engine in `docs/source/extensions.rst` can drift from the code while
+  `tests/minimal_engine.py`, a separate class, keeps passing.  Execute the
+  page's blocks in one namespace and run `check_engine` on the engine.
+- **`iterativePCE` checks its PCE arguments only at `run()`.**  It keeps a
+  shallow copy of `pce_kwargs` and builds the inner PCE in `run()`
+  (`build()` is a no-op), so a caller who changes a mutable argument such as
+  `gradient_options` before `run()` changes the run, and `gradient_options`
+  without a gradient, or with `spsa_seed`, raises at `run()` rather than at
+  construction, unlike every other variational algorithm.  Copy and check the
+  arguments at construction.
+- **`"default"` checks its options late.**  An explicit gradient method checks
+  its options before anything else; `"default"` checks them after the
+  primitives are validated and resolved, so another error is reported first,
+  and with no primitive built `"default"` plus options raises while an
+  explicit method returns `[]`.  Harmless; align the two if the order
+  matters.
+- **`RouterKind` and `OptLevel` are not on §20's surface list.**  They are the
+  types of `compile_for_device(..., router=)`, `RoutingOptions.router` and
+  `transpile_and_optimize(..., level=)`.  Each has a default, so an extension
+  can avoid them; list them if one needs to choose.
+- **Gradient groups share shot seeds.**  When `_default_gradient_method`
+  resolves different primitives to different methods, `compute_gradients`
+  evaluates each method's group with its own `_sweep`, and engines restart
+  the per-circuit seed ordinal at 0 in every sweep.  Sampled primitives in
+  different groups then draw the same shots: two identical
+  `PauliAveraging(Z0)` split into a finite-difference and an SPSA group give
+  equal estimates.  Only hook-chosen mixes are affected.  Carry the ordinal
+  across the groups' sweeps, which needs a way to pass an offset to `_sweep`.

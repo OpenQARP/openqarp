@@ -53,8 +53,10 @@ class VQA(CompositeAlgorithm):
                 for a gradient-free optimizer, or a method name accepted by
                 ``Engine.run_gradient`` (``"adjoint"``, ``"parameter-shift"``,
                 ``"finite-diff"``, ``"spsa"``).
-            gradient_options: Options for ``Engine.run_gradient``, such as
-                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             optimizer: Classical optimizer for parameter updates. Defaults based on gradient setting.
             verbose: Whether to print progress information during optimization.
             engine: Execution engine for running quantum circuits.

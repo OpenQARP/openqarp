@@ -11,6 +11,7 @@ import ast
 import dataclasses
 import inspect
 import math
+import re
 from pathlib import Path
 
 import numpy as np
@@ -123,7 +124,7 @@ QARPX_SURFACE = {
     "SamplingResult": ("__init__",),
     "Param": ("value", "is_symbolic", "is_concrete"),
     "QarpSimulator": ("__init__", "run", "batch_run", "statevector"),
-    "NoiseModel": (),
+    "NoiseModel": ("enabled",),
     "Transpiler": ("__init__", "transpile", "transpile_and_optimize"),
     "route": (),
     "RoutingOptions": ("__init__", "arch", "directedness", "initial_mapping"),
@@ -161,6 +162,58 @@ def _stub_members() -> dict[str, set[str]]:
     return members
 
 
+CONVENTIONS = Path(__file__).resolve().parents[2] / "docs" / "contracts" / "qarp_conventions.md"
+_TOKEN = re.compile(r"`([^`]+)`|\(|\)|\bconstructors?\b|the same three fields|\s/\s", re.I)
+_OPERATORS = {"+": "__add__", "len": "__len__"}
+
+
+def _section_20_qarpx_list() -> dict[str, set[str]]:
+    """§20's "from `qarpx`:" bullet as name → members.  A parenthesised list or
+    "constructor" names members of the last name, `` / `` continues ``X.member``,
+    and "the same three fields" copies the last name that has members."""
+    text = CONVENTIONS.read_text()
+    start = text.index("- from `qarpx`:")
+    bullet = " ".join(text[start : text.index("\n- **", start)].split())
+    bullet = re.sub(r"not `qarp\.[^`]+`", "", bullet[len("- from `qarpx`:") :])
+    # Any other negation would be read as a promise.
+    assert not re.search(r"\b(not|but|except|without)\b", bullet, re.I), bullet
+    surface: dict[str, set[str]] = {}
+    order: list[str] = []
+    depth, owner, slash = 0, "", False
+    for match in _TOKEN.finditer(bullet):
+        token, word = match.group(1), match.group(0)
+        if word == "(":
+            depth += 1
+        elif word == ")":
+            depth -= 1
+        elif word.strip() == "/":
+            slash = True
+            continue
+        elif word.lower().startswith("constructor"):
+            surface[owner].add("__init__")
+        elif word.lower() == "the same three fields":
+            surface[owner] |= surface[next(n for n in reversed(order[:-1]) if surface[n])]
+        elif depth > 0:
+            surface[owner].add(_OPERATORS.get(token, token))
+        elif slash:
+            surface[owner].add(token)
+        else:
+            name, _, member = token.removeprefix("qx.").removesuffix("()").partition(".")
+            if name not in surface:
+                surface[name] = set()
+                order.append(name)
+            owner = name
+            if member:
+                surface[name].add(member)
+        slash = False
+    assert depth == 0, "unbalanced parentheses in §20's qarpx bullet"
+    return surface
+
+
+def test_the_surface_table_is_section_20s_list():
+    assert _section_20_qarpx_list() == {k: set(v) for k, v in QARPX_SURFACE.items()}
+
+
 @pytest.mark.parametrize("name", sorted(QARPX_SURFACE))
 def test_qarpx_surface_names_exist_in_the_stub_and_the_module(name):
     stub = _stub_members()
@@ -168,7 +221,15 @@ def test_qarpx_surface_names_exist_in_the_stub_and_the_module(name):
     missing = [m for m in QARPX_SURFACE[name] if m not in stub[name]]
     assert not missing, f"qx.{name} lacks {missing} in the stub"
     live = getattr(qx, name)
-    assert [m for m in QARPX_SURFACE[name] if not hasattr(live, m)] == []
+    assert [m for m in QARPX_SURFACE[name] if not _defines(live, m)] == []
+
+
+def _defines(cls, member: str) -> bool:
+    found = vars(cls).get(member)
+    # nanobind gives every class an ``__init__`` slot wrapper, constructor or not.
+    return found is not None and not (
+        member == "__init__" and type(found).__name__ == "wrapper_descriptor"
+    )
 
 
 # ── the "default" gradient hook ────────────────────────────────────────────
@@ -184,7 +245,7 @@ def _cos_theta(n_shots=EXACT) -> PauliAveraging:
 
 
 class _FiniteDiffEngine(MinimalEngine):
-    """An engine whose gradient is biased under parameter shift."""
+    """An engine that declares only finite differences and makes them its default."""
 
     gradient_methods = frozenset({"finite-diff"})
 
@@ -232,6 +293,61 @@ def test_a_hook_returning_an_undeclared_method_is_refused():
     engine.build([_cos_theta()])
     with pytest.raises(CapabilityError, match="no 'parameter-shift' gradient"):
         engine.run_gradient({"theta": _THETA}, method="default")
+
+
+@pytest.mark.parametrize("returned", ["default", "no-such-method", "hadamard"])
+def test_a_hook_returning_no_concrete_method_is_refused(returned):
+    class _Bad(_FiniteDiffEngine):
+        def _default_gradient_method(self, prim):
+            return returned
+
+    engine = _Bad()
+    engine.build([_cos_theta()])
+    with pytest.raises(
+        CapabilityError, match=f"_Bad._default_gradient_method returned '{returned}'"
+    ):
+        engine.run_gradient({"theta": _THETA}, method="default")
+
+
+def _sin_theta() -> PauliAveraging:
+    """⟨X⟩ = sin θ on Ry(θ)|0⟩."""
+    ket = SimpleBlock(1)
+    ket.ry(0, qx.Param.symbol("theta"))
+    return PauliAveraging(operator=QubitOperator("X0"), ket=ket, n_shots=EXACT)
+
+
+class _PerPrimitiveEngine(MinimalEngine):
+    """``"default"`` is the method paired with each primitive in ``methods``."""
+
+    gradient_methods = frozenset({"finite-diff", "spsa", "parameter-shift"})
+
+    def __init__(self, methods, **kwargs):
+        super().__init__(**kwargs)
+        self.methods = methods
+
+    def _default_gradient_method(self, prim):
+        return next(method for p, method in self.methods if p is prim)
+
+
+_SPSA_C0 = 0.2
+
+
+def _central(step: float) -> float:
+    """The exact central difference of cos θ at ``step``."""
+    return -math.sin(_THETA) * math.sin(step) / step
+
+
+def test_a_hook_may_pick_a_method_per_primitive():
+    fd, spsa, shift = _cos_theta(), _cos_theta(), _sin_theta()
+    engine = _PerPrimitiveEngine([(fd, "finite-diff"), (spsa, "spsa"), (shift, "parameter-shift")])
+    engine.build([fd, spsa, shift])
+    options = {"fd_eps": _FD_EPS, "spsa_c0": _SPSA_C0}
+    grads = engine.run_gradient({"theta": _THETA}, method="default", options=options)
+    # One-parameter SPSA is the central difference at spsa_c0 whatever the
+    # direction drawn; parameter shift is exact.  Each group must get its own
+    # step: a default or swapped step misses by ~1e-3.
+    want = [_central(_FD_EPS), _central(_SPSA_C0), math.cos(_THETA)]
+    assert [g[0] for g in grads] == pytest.approx(want, abs=1e-12)
 
 
 def test_qarp_engine_default_is_unchanged():

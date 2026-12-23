@@ -82,8 +82,10 @@ class AdaptVQE(AdaptAnsatzMixin, CompositeAlgorithm):
             optimizer: Optimizer for parameter optimization (defaults to Scipy's conjugate gradient).
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
-            gradient_options: Options for ``Engine.run_gradient``, such as
-                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             verbose: Whether to print progress information.
             diminishing: Whether to remove operators from pool after selection.
             exc_per_iter: Number of operators to add per iteration.

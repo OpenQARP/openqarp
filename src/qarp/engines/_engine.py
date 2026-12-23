@@ -49,8 +49,8 @@ def _find_true_mcm(commands):
     True MCM = Reset / branch markers / classically-conditioned gates, or a
     recorded ``Measure`` followed by non-measurement work on the same qubit.
     Terminal measure-all layers (Sampler, PauliAveraging) are NOT mid-circuit
-    and return None.  Shared by the CudaqEngine engine-wide rejection and
-    ``Engine._validate_flat_commands``.
+    and return None.  Shared by the CudaqEngine engine-wide rejection,
+    ``Engine._validate_flat_commands`` and ``exact_result``.
     """
     last_use: dict[int, int] = {}
     for i, cmd in enumerate(commands):
@@ -71,8 +71,8 @@ def _find_true_mcm(commands):
     return None
 
 
-# Probabilities below this are pruned from ExactResult.counts — the
-# distribution then sums to 1 − O(tolerance); compare at ~1e-10, never exactly.
+# Probabilities below this are pruned from ExactResult.counts, each on its
+# own: the total falls short of 1 by at most 2**n_qubits times this.
 _EXACT_PRUNE_TOL = 1e-12
 
 
@@ -373,9 +373,10 @@ class Engine(ABC):
         ``method``: ``"default"`` (this engine's policy, from
         ``_default_gradient_method`` — adjoint where eligible on QarpEngine,
         parameter shift otherwise; may change between releases; its
-        ``options`` are those of the method it resolves to), ``"adjoint"``, ``"parameter-shift"``, ``"finite-diff"``
-        (``options``: ``fd_eps``, ``fd_order`` 1|2), ``"spsa"`` (``options``:
-        ``spsa_c0``, ``num_spsa``, ``spsa_seed``).  An unknown name is a
+        ``options`` are those of the methods it resolves to), ``"adjoint"``,
+        ``"parameter-shift"``, ``"finite-diff"`` (``options``: ``fd_eps``,
+        ``fd_order`` 1|2), ``"spsa"`` (``options``: ``spsa_c0``, ``num_spsa``,
+        ``spsa_seed``).  An unknown name is a
         ``ValueError``; a method this engine does not declare in
         ``gradient_methods`` is a ``CapabilityError``.
         """
@@ -390,10 +391,11 @@ class Engine(ABC):
         return resolve_method(self, prim, method)
 
     def _default_gradient_method(self, prim: Runnable) -> str:
-        """Extension hook (optional, §20): the method ``"default"`` resolves to
-        for ``prim``; it must be in ``gradient_methods``.  The base picks adjoint
-        when this engine has it and the primitive is eligible, else parameter
-        shift."""
+        """Extension hook (optional, §20): the concrete method ``"default"``
+        resolves to for ``prim``, never ``"default"``; it must be in
+        ``gradient_methods``, and may differ between primitives.  The base picks
+        adjoint when this engine declares it, provides amplitudes and the
+        primitive is eligible, else parameter shift."""
         from ._gradients import adjoint_eligible
 
         if (

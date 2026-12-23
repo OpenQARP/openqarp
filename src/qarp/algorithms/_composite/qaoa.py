@@ -45,8 +45,10 @@ class QAOA(VQA):
             initial_parameters: If input, the starting parameters for the minimizer.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
-            gradient_options: Options for ``Engine.run_gradient``, such as
-                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             optimizer: Optimizer for parameter optimization (defaults to Scipy's conjugate gradient).
             verbose: Whether to print progress information.
             primitive: Type of measurement used for the computation. If None, StateVector is set by default.

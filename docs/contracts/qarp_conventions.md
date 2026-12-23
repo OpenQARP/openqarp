@@ -696,10 +696,10 @@ How circuits run.
 - **Capability checks re-validate at run time.** Mutable state that affects eligibility
   (e.g. `noise_model.enabled`) is re-checked per `run()`, not only at `build()`: an
   amplitude primitive built noise-free refuses to run once noise is enabled
-  (`test_run_revalidates_after_noise_toggle`). In-tree engines copy their `qx.NoiseModel`
-  at construction and expose the live one as `engine.noise_model`, not the object passed
-  in; the base's noiseless guard reads that attribute when it is present.  An engine whose
-  noise is not a `qx.NoiseModel` names its own model differently (§20).
+  (`test_run_revalidates_after_noise_toggle`). An engine that takes a `qx.NoiseModel`
+  copies it at construction and exposes the live one as `engine.noise_model`, not the
+  object passed in; the base's noiseless guard reads that attribute when it is present.
+  An engine whose noise is not a `qx.NoiseModel` names its own model differently (§20).
 - **Per-circuit seeds are prime-stride derived.** `Engine._circuit_seed(ordinal)` =
   `(seed + 100_003 · ordinal) mod 2³²` (`None` stays `None`). Circuits within one call —
   measurement groups sharing an ansatz prefix — must not draw identical random tapes, and the
@@ -1233,9 +1233,9 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
     (constructor, `n_qubits`, `edges`), `reindex_sampling_result`, `SamplingResult` and
     its constructor, `Param` (`value`, `is_symbolic`, `is_concrete`), the
     `QarpSimulator()` constructor and `QarpSimulator.run` / `batch_run` / `statevector`,
-    `PauliChannelTable` (constructor, `two_qubit`, `+`, `len`), `NoiseModel`, `Device`
-    (constructor, `n_qubits`, `architecture`, `noise_model`, `gate_set`, `directedness`,
-    `check_fits`).
+    `PauliChannelTable` (constructor, `two_qubit`, `+`, `len`), `NoiseModel` (`enabled`),
+    `Device` (constructor, `n_qubits`, `architecture`, `noise_model`, `gate_set`,
+    `directedness`, `check_fits`).
 - **The engine hooks.**  The underscored names are kept and documented here; renaming them
   is not part of the contract.
 
@@ -1256,7 +1256,7 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
   | `supports_initial_state` | class attribute | `False` | Primitives carrying `initial_state` (§14).  The engine seeds each circuit with `prim.initial_state_at(n_qubits)`, which pads a seed of the block's width with \|0⟩ on qubits above the block and passes any other length unchanged.  A `Runnable` without `initial_state_at` is seeded with `prim.initial_state` unpadded. |
   | `supports_cbit_readout` | class attribute | `False` | Samplers reading `measured_cbits` (§14).  The engine's sampled results carry the end-of-shot classical register (`n_cbits`, `cbit_history`) in the block's cbit order, including on a circuit that measures, resets and reuses a qubit. |
   | `gradient_methods` | class attribute | `frozenset()` | Registry names.  Parameter shift, finite differences and SPSA run through `_sweep`; adjoint also needs `_adjoint_gradients` and amplitudes.  `"default"` resolves through `_default_gradient_method`, whose result must be declared. |
-  | `_default_gradient_method(prim)` | optional | `"adjoint"` when declared, the engine provides amplitudes and `prim` is eligible, else `"parameter-shift"` | The method `"default"` resolves to for `prim`; `run_gradient` raises `CapabilityError` when it is not in `gradient_methods`.  An engine whose noise depends on the parameters returns `"finite-diff"` or `"spsa"`. |
+  | `_default_gradient_method(prim)` | optional | `"adjoint"` when declared, the engine provides amplitudes and `prim` is eligible, else `"parameter-shift"` | The concrete method `"default"` resolves to for `prim`, never `"default"` itself; `run_gradient` raises `CapabilityError` when it is not in `gradient_methods`.  It may differ between primitives; each method's primitives are differentiated as one group, with the options that method takes.  An engine whose noise depends on the parameters returns `"finite-diff"` or `"spsa"`. |
   | `resource_modeler()` | optional | `None` | §19. |
   | `_circuit_seed(ordinal)` | call, do not override | prime stride (§14) | The per-circuit seed. |
   | `_resolve_shots(prim, override=None)` | call, do not override | — | `override` > `prim.n_shots` > engine default; may return `Shots.EXACT`. |
@@ -1278,6 +1278,10 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
 - **An engine that cannot provide exact amplitudes, noisy or sampling-only, reports
   `provides_amplitudes = False`**; it then gives up `n_shots=EXACT` and `requires_noiseless`
   primitives, whether or not it has a `noise_model`.
+- **The `noise_model` attribute holds a `qx.NoiseModel`.**  The base reads
+  `engine.noise_model` (§14) to refuse noiseless-only primitives and to tell users how to
+  turn the noise off; an object there without `enabled` counts as active.  An engine whose
+  noise is its own model names that model differently.
 - **Noise attached to compiled commands requires a compile that does not optimise across
   them.**  An optimiser would cancel gates across the noise sites.
 - **Parameter shift assumes the noise does not depend on the shifted parameters.**  An engine

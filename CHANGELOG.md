@@ -10,28 +10,37 @@ All notable changes to OpenQARP are recorded here. The format follows
 ### Added
 
 - Extension contract: `Engine._default_gradient_method(prim)` is a documented
-  optional hook (§20).  An engine whose noise depends on the parameters, and
-  so declares only finite differences and SPSA, returns one of them, and
-  `run_gradient(method="default")` and `VQE(gradient=True)` then work on it.
-  The returned method must be declared, or `run_gradient` raises
-  `CapabilityError` as before.
+  optional hook (§20).  It returns the concrete method `"default"` resolves to
+  for each primitive, which must be declared.  An engine whose noise depends
+  on the parameters, and so declares only finite differences and SPSA,
+  returns one of them, and `run_gradient(method="default")` and
+  `VQE(gradient=True)` then work on it.  A hook returning `"default"` or an
+  unknown name raises `CapabilityError`.
 - `qarp.engines.exact_result(commands, n_qubits, *, simulator=None,
   initial_state=None)`: the exact distribution of a circuit whose
   measurements are all terminal, as `n_shots=qarp.EXACT` computes it.  It
-  raises `CapabilityError` on a true mid-circuit operation.
-- `gradient_options` on `VQE`, `QAOA`, `SSVQE`, `VQD`, `AdaptVQE`, `AdaptVQD`,
-  `PCE` and `cPCE` (and through `iterativePCE`'s PCE arguments), passed to `Engine.run_gradient` as `options`, for example
-  `{"fd_eps": 0.05}` for finite differences on a sampling engine.
+  raises `CapabilityError` on a true mid-circuit operation and `ValueError`
+  on a command outside `n_qubits`.
+- `gradient_options` on `VQA`, `VQE`, `QAOA`, `SSVQE`, `VQD`, `AdaptVQE`,
+  `AdaptVQD`, `PCE` and `cPCE`, and through `iterativePCE`'s PCE arguments.
+  It is passed to `Engine.run_gradient` as `options` at every gradient call,
+  for example `{"fd_eps": 0.05}` with `gradient="finite-diff"` on a sampling
+  engine.  Given without a gradient it raises `ValueError` at construction
+  (at `run()` for `iterativePCE`), and it refuses `spsa_seed`, which would
+  fix the SPSA direction for the whole run.
 - Extension contract: §20's stable surface lists the `qarpx` names that
   routing and compiling need — `RoutingOptions`, `RoutingResult`,
   `qx.CompiledCircuit`, `Architecture`, and the members of `Transpiler`,
-  `Device` and `PauliChannelTable` that extensions read.
+  `Device`, `PauliChannelTable` and `NoiseModel` that extensions read.
 
 ### Changed
 
-- §14 says that `engine.noise_model` is the in-tree engines' attribute, read
-  by the base's noiseless guard, which an engine with its own noise model
-  does not reuse.
+- `run_gradient(method="default", options=...)` checks the options against
+  the methods `"default"` resolves to, instead of rejecting every option,
+  and differentiates each resolved method's primitives as one group.
+- §14 and §20 say that `engine.noise_model` is the attribute of a
+  `qx.NoiseModel`, read by the base to refuse noiseless-only primitives; an
+  engine with its own noise model names it differently.
 
 ## [0.2.1] - 2026-12-21
 

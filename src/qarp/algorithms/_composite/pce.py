@@ -446,8 +446,10 @@ class PCE(CompositeAlgorithm):
             verbose: If True, prints updates throughout the routine.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
-            gradient_options: Options for ``Engine.run_gradient``, such as
-                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             primitive: Primitive used to compute expectation values during runtime. If Sampler is used, then measurement
                 reduction techniques are used during the computation. A speedup is expected if so.
             engine: Engine used for handling the measurements during runtime.
@@ -1001,8 +1003,10 @@ class cPCE(PCE):
             verbose: If True, prints updates throughout the routine.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
-            gradient_options: Options for ``Engine.run_gradient``, such as
-                ``{"fd_eps": 0.05}`` or ``{"spsa_c0": 0.05}``; requires ``gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             primitive: Primitive used to compute expectation values during runtime. If Sampler is used, then measurement
                 reduction techniques are used during the computation. A speedup is expected if so.
             engine: Engine used for handling the measurements during runtime.

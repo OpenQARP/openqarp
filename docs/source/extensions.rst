@@ -49,14 +49,13 @@ An extension may rely on:
   ``commands``, ``n_qubits``, ``stamp``, ``layout``, ``program``,
   ``parametric``, ``bound`` and ``mid_circuit``;
 - from ``qarpx``: ``Command``, ``GateType``, ``substitute_all``,
-  ``Transpiler`` (``transpile``, ``transpile_and_optimize``), ``GateSet`` and
-  the named gate sets, ``route`` with ``RoutingOptions`` and ``RoutingResult``,
-  ``compile_for_device`` and the ``qx.CompiledCircuit`` it returns,
-  ``Architecture``, ``reindex_sampling_result``, ``SamplingResult`` and its
-  constructor, ``Param`` (``value``, ``is_symbolic``, ``is_concrete``), the
-  ``QarpSimulator()`` constructor and ``QarpSimulator.run`` / ``batch_run`` /
-  ``statevector``, ``PauliChannelTable`` (``two_qubit``, ``+``), ``NoiseModel``
-  and ``Device`` with its members.  §20 lists the members of each.
+  ``Transpiler``, ``GateSet`` and the named gate sets, ``route`` with
+  ``RoutingOptions`` and ``RoutingResult``, ``compile_for_device`` and the
+  ``qx.CompiledCircuit`` it returns, ``Architecture``,
+  ``reindex_sampling_result``, ``SamplingResult`` and its constructor,
+  ``Param``, the ``QarpSimulator()`` constructor and ``QarpSimulator.run`` /
+  ``batch_run`` / ``statevector``, ``PauliChannelTable``, ``NoiseModel`` and
+  ``Device``.  §20 lists which members of each are stable.
 
 Anything else may change in a patch release.  In particular, every underscored
 member of ``Engine`` not named below is internal.
@@ -101,6 +100,10 @@ each primitive, flattens its circuits and calls the engine's hooks.
    * - ``_routed()``, ``_host_statevector_simulator(n_qubits)``
      - optional
      - Routing, and a host simulator for algorithm-level statevector paths.
+   * - ``_default_gradient_method(prim)``
+     - optional
+     - The concrete method ``"default"`` resolves to for ``prim``; it must be
+       declared in ``gradient_methods``.
    * - ``provides_amplitudes``
      - property
      - ``False`` when the engine cannot provide exact amplitudes.
@@ -254,8 +257,8 @@ Capabilities
   ``"spsa"``, and overrides ``_default_gradient_method(prim)`` to return one of
   them, so ``run_gradient(method="default")`` and ``VQE(gradient=True)`` work.
 - An engine whose noise is its own model, not a ``qx.NoiseModel``, does not
-  call it ``noise_model``: the base reads that attribute to tell users how to
-  make an engine noiseless.
+  call it ``noise_model``: the base reads that attribute to refuse
+  noiseless-only primitives and to tell users how to turn the noise off.
 - ``supports_initial_state`` and ``_host_statevector_simulator`` enable
   primitives that seed the register and algorithms that read the
   statevector, such as ``QITE``.
