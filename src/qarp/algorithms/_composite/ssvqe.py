@@ -8,7 +8,7 @@ from qarp.operators import QubitOperator
 
 from ...blocks import AnyBlock, CompositeBlock, QarpBlock
 from ...engines import Engine
-from ...engines._gradients import gradient_method_from_flag
+from ...engines._gradients import gradient_method_from_flag, gradient_options_for
 from ...optimizers import Optimizer, ScipyOptimizer
 from .. import PrimitiveAlgorithm, StateVector
 from . import CompositeAlgorithm
@@ -30,6 +30,7 @@ class SSVQE(CompositeAlgorithm):
         gradient: Union[bool, str] = False,
         primitive: Optional[PrimitiveAlgorithm] = None,
         engine: Optional[Engine] = None,
+        gradient_options: Optional[Mapping[str, Any]] = None,
     ):
         """Subspace-Search Variational Quantum Eigensolver (SSVQE) for multiple eigenstates.
 
@@ -51,6 +52,10 @@ class SSVQE(CompositeAlgorithm):
             verbose: Whether to print progress information.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             primitive: Algorithm for computing energy expectation values.
             engine: Execution engine for running algorithms.
         """
@@ -67,6 +72,7 @@ class SSVQE(CompositeAlgorithm):
         self.optimizer = optimizer
         self.verbose = verbose
         self.gradient_method = gradient_method_from_flag(gradient)
+        self.gradient_options = gradient_options_for(self.gradient_method, gradient_options)
         self.gradient = self.gradient_method is not None
         self.primitives: list[PrimitiveAlgorithm] = []
         self.ansatz_block = ansatz_block
@@ -149,7 +155,9 @@ class SSVQE(CompositeAlgorithm):
     def objective_gradient(self, x):
         parameter_map = self._parameter_map(x)
         gradients = np.zeros_like(x, dtype=float)
-        g = self.engine.run_gradient(parameter_map, method=self.gradient_method or "default")
+        g = self.engine.run_gradient(
+            parameter_map, method=self.gradient_method or "default", options=self.gradient_options
+        )
         for i, term in enumerate(g):
             # The objective takes the real part of each energy; so does its gradient.
             gradients += self.weights[i] * np.real(term)

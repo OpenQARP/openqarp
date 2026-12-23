@@ -7,7 +7,7 @@ from qarp.operators import QubitOperator
 
 from ...blocks import AnyBlock, QarpBlock
 from ...engines import Engine
-from ...engines._gradients import gradient_method_from_flag
+from ...engines._gradients import gradient_method_from_flag, gradient_options_for
 from ...optimizers import Optimizer, ScipyOptimizer
 from .. import PrimitiveAlgorithm, StateVector
 from . import CompositeAlgorithm
@@ -31,6 +31,7 @@ class VQA(CompositeAlgorithm):
         primitive: Optional[PrimitiveAlgorithm] = None,
         engine: Optional[Engine] = None,
         save_energy_history: bool = False,
+        gradient_options: Optional[Mapping[str, Any]] = None,
     ):
         """Variational Quantum Algorithm (VQA) base class for hybrid quantum-classical optimization.
 
@@ -52,6 +53,10 @@ class VQA(CompositeAlgorithm):
                 for a gradient-free optimizer, or a method name accepted by
                 ``Engine.run_gradient`` (``"adjoint"``, ``"parameter-shift"``,
                 ``"finite-diff"``, ``"spsa"``).
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             optimizer: Classical optimizer for parameter updates. Defaults based on gradient setting.
             verbose: Whether to print progress information during optimization.
             engine: Execution engine for running quantum circuits.
@@ -71,6 +76,7 @@ class VQA(CompositeAlgorithm):
         # the boolean the family's call sites branch on.
         self.gradient_method = gradient_method_from_flag(gradient)
         self.gradient = self.gradient_method is not None
+        self.gradient_options = gradient_options_for(self.gradient_method, gradient_options)
         self.save_energy_history = save_energy_history
         self.energy_history: list[float] = []
         self.suppress_success_message = False
@@ -159,6 +165,7 @@ class VQA(CompositeAlgorithm):
                 grad = self.engine.run_gradient(
                     dict(zip(symbols, x, strict=True)),
                     method=self.gradient_method or "default",
+                    options=self.gradient_options,
                 )[0].real
                 self._last_gradnorm = float(np.linalg.norm(grad))
                 return grad

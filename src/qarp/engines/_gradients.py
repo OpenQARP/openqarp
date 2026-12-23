@@ -49,6 +49,28 @@ _OPTIONS: dict[str, frozenset[str]] = {
 Stencil = list[tuple[dict[str, float], float]]
 
 
+def gradient_options_for(
+    method: Optional[str], options: Optional[Mapping[str, Any]]
+) -> Optional[dict[str, Any]]:
+    """A variational algorithm's ``gradient_options``: a copy, or None.
+
+    ``ValueError`` when options come without a gradient method, or fix
+    ``spsa_seed``.  Option names are checked by ``run_gradient`` against the
+    methods ``"default"`` resolves to, so a typo fails at the first gradient
+    call."""
+    if options is None:
+        return None
+    if method is None:
+        raise ValueError("gradient_options needs a gradient: pass gradient=True or a method name")
+    if "spsa_seed" in options:
+        raise ValueError(
+            "gradient_options cannot fix spsa_seed: every iteration would draw the same SPSA "
+            "direction.  Seed the engine instead (seed=...), whose gradient stream advances "
+            "with each call."
+        )
+    return dict(options)
+
+
 def gradient_method_from_flag(gradient: Any) -> Optional[str]:
     """``VQA(gradient=...)`` coercion: ``True`` → ``"default"``, ``False`` →
     ``None``, a registry string → itself.  Typos fail here, at construction."""
@@ -85,7 +107,14 @@ def resolve_method(engine, prim, method: str) -> str:
     """Registry lookup: policy → concrete method → engine/primitive capability."""
     _check_method_name(method)
     if method == "default":
-        method = engine._default_gradient_method(prim)
+        chosen = engine._default_gradient_method(prim)
+        if chosen == "default" or chosen not in GRADIENT_METHODS:
+            concrete = [m for m in GRADIENT_METHODS if m != "default"]
+            raise CapabilityError(
+                f"{type(engine).__name__}._default_gradient_method returned {chosen!r}; "
+                f"it must return a concrete method, one of {concrete}."
+            )
+        method = chosen
     if method not in engine.gradient_methods:
         hint = "  QarpEngine provides 'adjoint'." if method == "adjoint" else ""
         raise CapabilityError(
@@ -108,6 +137,20 @@ def _validate_options(method: str, options: Mapping) -> None:
     if bad:
         raise ValueError(
             f"options {bad} are not valid for gradient method {method!r}"
+            + (f"; it accepts {sorted(allowed)}." if allowed else "; it takes no options.")
+        )
+
+
+def _validate_resolved_options(methods: Sequence[str], options: Mapping) -> None:
+    """``"default"``'s options, checked against the union of the methods it
+    resolved to; each method's group then receives only its own options."""
+    allowed = frozenset().union(*(_OPTIONS.get(m, frozenset()) for m in methods))
+    bad = sorted(set(options) - allowed)
+    if bad:
+        names = ", ".join(repr(m) for m in methods) or "no method"
+        raise ValueError(
+            f"options {bad} are not valid for gradient method 'default', which "
+            f"resolved to {names}"
             + (f"; it accepts {sorted(allowed)}." if allowed else "; it takes no options.")
         )
 
@@ -140,7 +183,8 @@ def compute_gradients(
     """Body of ``Engine.run_gradient`` — see its docstring for the contract."""
     _check_method_name(method)
     opts = dict(options or {})
-    _validate_options(method, opts)
+    if method != "default":
+        _validate_options(method, opts)
     params = _coerce_params(params)
     symbol_names = list(params.keys())
     engine._reject_bound(symbol_names)
@@ -151,6 +195,8 @@ def compute_gradients(
         engine._validate_primitive(prim)
         engine._pre_dispatch_check(prim)
     resolved = [engine.resolve_gradient_method(prim, method) for prim in prims]
+    if method == "default":
+        _validate_resolved_options(sorted(set(resolved)), opts)
 
     grads: list[np.ndarray] = [
         np.zeros(len(symbol_names), dtype=complex if _complex_output(p) else float) for p in prims
@@ -162,24 +208,27 @@ def compute_gradients(
         for i, g in zip(adjoint_idx, out, strict=True):
             grads[i] = np.asarray(g, dtype=float)
 
+    stencil_fns: dict[str, Callable[..., list[list[Stencil]]]] = {
+        "finite-diff": finite_difference_stencils,
+        "spsa": spsa_stencils,
+    }
+    # "default" may resolve to a different method per primitive (the hook
+    # takes ``prim``): each method's primitives form one group.
     rest = [i for i, m in enumerate(resolved) if m != "adjoint"]
-    if rest:
-        methods = {resolved[i] for i in rest}
-        assert len(methods) == 1, methods  # one requested method; only "default" branches
-        rest_method = methods.pop()
-        rest_prims = [prims[i] for i in rest]
-        if rest_method == "parameter-shift":
-            out = parameter_shift_gradients(engine, rest_prims, rest, params, symbol_names)
+    for group_method in sorted({resolved[i] for i in rest}):
+        idx = [i for i in rest if resolved[i] == group_method]
+        group_prims = [prims[i] for i in idx]
+        if group_method == "parameter-shift":
+            out = parameter_shift_gradients(engine, group_prims, idx, params, symbol_names)
         else:
-            stencil_fns: dict[str, Callable[..., list[list[Stencil]]]] = {
-                "finite-diff": finite_difference_stencils,
-                "spsa": spsa_stencils,
-            }
-            stencils = stencil_fns[rest_method](engine, rest_prims, params, symbol_names, **opts)
-            out = evaluate_stencils(
-                engine, rest_prims, [p.compiled for p in rest_prims], params, stencils
+            group_opts = {k: v for k, v in opts.items() if k in _OPTIONS[group_method]}
+            stencils = stencil_fns[group_method](
+                engine, group_prims, params, symbol_names, **group_opts
             )
-        for i, g in zip(rest, out, strict=True):
+            out = evaluate_stencils(
+                engine, group_prims, [p.compiled for p in group_prims], params, stencils
+            )
+        for i, g in zip(idx, out, strict=True):
             grads[i] = g
     return grads
 

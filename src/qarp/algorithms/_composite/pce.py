@@ -1,7 +1,7 @@
 import copy
 import inspect
 from itertools import combinations
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 
 import numpy as np
 
@@ -13,7 +13,7 @@ from ...algorithms._composite import CompositeAlgorithm
 from ...algorithms._primitives import PrimitiveAlgorithm, Sampler
 from ...blocks import CompositeBlock, PauliBlock, QarpBlock
 from ...engines import Engine
-from ...engines._gradients import gradient_method_from_flag
+from ...engines._gradients import gradient_method_from_flag, gradient_options_for
 from ...factories import PauliBlockFactory
 from ...operators._grouping import GroupingStrategy, greedy_first_fit
 from ...optimizers._optimizer import Optimizer
@@ -417,6 +417,7 @@ class PCE(CompositeAlgorithm):
         gradient: Union[bool, str] = False,
         primitive: Optional[PrimitiveAlgorithm] = None,
         engine: Optional[Engine] = None,
+        gradient_options: Optional[Mapping[str, Any]] = None,
     ):
         """
         Pauli Correlation Encoding (PCE) for combinatorial optimization on graphs.
@@ -445,6 +446,10 @@ class PCE(CompositeAlgorithm):
             verbose: If True, prints updates throughout the routine.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             primitive: Primitive used to compute expectation values during runtime. If Sampler is used, then measurement
                 reduction techniques are used during the computation. A speedup is expected if so.
             engine: Engine used for handling the measurements during runtime.
@@ -524,6 +529,7 @@ class PCE(CompositeAlgorithm):
 
         self.verbose = verbose
         self.gradient_method = gradient_method_from_flag(gradient)
+        self.gradient_options = gradient_options_for(self.gradient_method, gradient_options)
         self.gradient = self.gradient_method is not None
         self.iter = 0
         if optimizer is not None:
@@ -631,7 +637,11 @@ class PCE(CompositeAlgorithm):
             # Jacobian ∂⟨P_j⟩/∂θ_i, shape [n_ev][n_symbols], first: it refuses a
             # primitive with no gradient before its values reach numpy.
             jacobian = np.array(
-                self.engine.run_gradient(symbol_map, method=self.gradient_method or "default")
+                self.engine.run_gradient(
+                    symbol_map,
+                    method=self.gradient_method or "default",
+                    options=self.gradient_options,
+                )
             ).real
             values = np.array(self.engine.run(symbol_map)).real
 
@@ -774,7 +784,7 @@ class iterativePCE(CompositeAlgorithm):
                 `pce_cls` to control its own per-round printing.
             **pce_kwargs: Forwarded to `pce_cls` at every round (e.g. `merging`,
                 `classical_function`, `quantum_function`, `optimizer`, `primitive`, `engine`,
-                `gradient`, and any class-specific arguments accepted by
+                `gradient`, `gradient_options`, and any class-specific arguments accepted by
                 `pce_cls`). `initial_parameters`, if given, seeds only the first
                 round; every later round warm-starts from the previous round's optimum.
         """
@@ -966,6 +976,7 @@ class cPCE(PCE):
         gradient: Union[bool, str] = False,
         primitive: Optional[PrimitiveAlgorithm] = None,
         engine: Optional[Engine] = None,
+        gradient_options: Optional[Mapping[str, Any]] = None,
     ):
         """
         Continuous Pauli Correlation Encoding (cPCE) for real-valued optimization on graphs.
@@ -992,6 +1003,10 @@ class cPCE(PCE):
             verbose: If True, prints updates throughout the routine.
             gradient: ``True`` for the engine's default analytic gradient, ``False``
                 for none, or a method name accepted by ``Engine.run_gradient``.
+            gradient_options: Options for ``Engine.run_gradient``, for the method
+                ``gradient`` selects (with ``True``, the one ``"default"`` resolves
+                to), e.g. ``{"fd_eps": 0.05}`` with ``gradient="finite-diff"``.
+                Requires ``gradient``; ``spsa_seed`` is refused, seed the engine.
             primitive: Primitive used to compute expectation values during runtime. If Sampler is used, then measurement
                 reduction techniques are used during the computation. A speedup is expected if so.
             engine: Engine used for handling the measurements during runtime.
@@ -1012,6 +1027,7 @@ class cPCE(PCE):
             gradient=gradient,
             primitive=primitive,
             engine=engine,
+            gradient_options=gradient_options,
         )
         self.coefficients = coefficients
 

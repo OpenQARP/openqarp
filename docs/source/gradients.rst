@@ -54,7 +54,9 @@ per-engine choice that can change between releases, not a method.
    * - ``"default"``
      - The engine's policy: ``QarpEngine`` picks ``"adjoint"`` for an
        eligible primitive and ``"parameter-shift"`` otherwise; ``CudaqEngine``
-       picks ``"parameter-shift"``.
+       picks ``"parameter-shift"``; an extension engine may pick another
+       method through ``_default_gradient_method``.  Its options are those of
+       the methods it resolves to.
      - all
      - as resolved
    * - ``"adjoint"``
@@ -228,6 +230,21 @@ gradient-free optimizer) or a method name:
 
 A sampled primitive with a gradient used to be refused at construction; it
 now differentiates through the batched shift.
+
+``gradient_options`` passes options to ``Engine.run_gradient`` at every
+gradient call.  On a sampling engine the default steps, ``fd_eps=1e-5`` and
+``spsa_c0=1e-2``, sit far below the shot noise, so set them:
+
+.. code-block:: python
+
+    vqe = VQE(operator=hamiltonian, ket=ansatz, gradient="finite-diff",
+              gradient_options={"fd_eps": 0.05},
+              primitive=PauliAveraging(n_shots=20_000))
+
+With ``gradient=True`` the options must suit the method ``"default"`` resolves
+to on the engine — adjoint and parameter shift take none.  ``spsa_seed`` is
+refused: one fixed seed would draw the same direction at every iteration, so
+seed the engine instead.
 
 Using qarp inside jax or torch
 ------------------------------
