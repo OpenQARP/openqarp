@@ -45,6 +45,14 @@ All notable changes to OpenQARP are recorded here. The format follows
   `qx.NoiseModel`, read by the base to refuse noiseless-only primitives; an
   engine with its own noise model names it differently.
 
+### Fixed
+
+- Automatic circuit partitioning could return a fragment wider than its
+  capacity.  When the connected components fitted without a cut, packing
+  sorted their sizes in place, which detached the sizes from their qubit
+  groups: four qubits with one CX on qubits 1 and 2 and capacities `[2, 2]`
+  gave widths 1 and 3.
+
 ## [0.2.1] - 2026-12-21
 
 ### Added
