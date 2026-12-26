@@ -1223,7 +1223,7 @@ change listed under *Changed*.  The guide is `docs/source/extensions.rst`;
     `parametric`, `bound`, `mid_circuit` (read only; a third-party engine never sets
     `program`);
   - from `qarpx`: `Command` (constructor, `gate`, `qubits`, `cbits`, `params`,
-    `condition_bits`, `is_parametric`), `GateType`, `substitute_all`, `Transpiler`
+    `condition_bits`, `is_parametric`, `remap_qubits`), `GateType`, `substitute_all`, `Transpiler`
     (constructor, `transpile`, `transpile_and_optimize`), `GateSet` and the named gate
     sets, `route` with `RoutingOptions` (constructor, `arch`, `directedness`,
     `initial_mapping`) and

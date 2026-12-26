@@ -32,6 +32,9 @@ All notable changes to OpenQARP are recorded here. The format follows
   routing and compiling need — `RoutingOptions`, `RoutingResult`,
   `qx.CompiledCircuit`, `Architecture`, and the members of `Transpiler`,
   `Device`, `PauliChannelTable` and `NoiseModel` that extensions read.
+- Extension contract: §20 lists `Command.remap_qubits`, the only way an
+  extension can place an existing command, such as a `Measure` that records
+  a cbit, on other qubits: no listed constructor takes cbits (#67).
 
 ### Changed
 
