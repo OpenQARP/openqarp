@@ -116,6 +116,7 @@ QARPX_SURFACE = {
         "params",
         "condition_bits",
         "is_parametric",
+        "remap_qubits",
     ),
     "GateType": (),
     "substitute_all": (),
