@@ -17,9 +17,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cstdint>
 #include <cstdlib>
 #include <exception>
 #include <functional>
+#include <memory>
+#include <new>
 #include <numbers>
 #include <random>
 #include <sstream>
@@ -34,6 +38,29 @@
 namespace qarpx {
 
 namespace {
+
+// 2^n_qubits, checked before the shift: no array may exceed PTRDIFF_MAX bytes.
+// `axes` is 2 for a matrix with that many rows and columns.
+uint64_t register_dim(int n_qubits, const char* where, int axes = 1) {
+    constexpr int kWidestState =
+        std::bit_width(static_cast<std::size_t>(PTRDIFF_MAX) / sizeof(CTYPE)) - 1;
+    const int widest = kWidestState / axes;
+    if (n_qubits < 0 || n_qubits > widest)
+        throw std::invalid_argument(
+            "QarpSimulator::" + std::string(where) + ": n_qubits must be in [0, "
+            + std::to_string(widest) + "], got " + std::to_string(n_qubits));
+    return uint64_t{1} << n_qubits;
+}
+
+using StateBuffer = std::unique_ptr<CTYPE[], decltype(&release_quantum_state)>;
+
+// Uninitialised.  csim's own allocator ends the process when memory runs out.
+StateBuffer allocate_state(uint64_t dim) {
+    StateBuffer state(static_cast<CTYPE*>(std::malloc(sizeof(CTYPE) * static_cast<std::size_t>(dim))),
+                      &release_quantum_state);
+    if (!state) throw std::bad_alloc();
+    return state;
+}
 
 void reject_idle_channel(const NoiseModel& nm) {
     // Per-cycle idle-qubit channels need a notion of circuit cycles which the
@@ -801,7 +828,7 @@ void QarpSimulator::execute_program(const Program&                      program,
 namespace {
 
 void check_program_width(const Program& program, int n_qubits, const char* where) {
-    if (n_qubits < 0 || program.min_register_width() > static_cast<uint32_t>(n_qubits))
+    if (program.min_register_width() > static_cast<uint32_t>(n_qubits))
         throw std::invalid_argument(
             "QarpSimulator::" + std::string(where) + ": a kernel acts on qubit "
             + std::to_string(program.min_register_width() - 1) + " of a "
@@ -815,6 +842,7 @@ QarpSimulator::program_statevector(const Program& program,
                                    int            n_qubits,
                                    const std::optional<std::vector<std::complex<double>>>&
                                                   initial_state) const {
+    const uint64_t dim = register_dim(n_qubits, "program_statevector");
     check_program_width(program, n_qubits, "program_statevector");
     for (const auto& kernel : program.kernels())
         if (const auto* g = std::get_if<GatesKernel>(&kernel); g && any_needs_trajectory(g->commands))
@@ -827,7 +855,6 @@ QarpSimulator::program_statevector(const Program& program,
             "QarpSimulator::program_statevector: noise model is active — the noisy "
             "ensemble is not representable as a single statevector.");
 
-    const uint64_t dim = uint64_t{1} << n_qubits;
     std::vector<std::complex<double>> state(dim);
     if (initial_state) {
         validate_initial_state(*initial_state, dim, "program_statevector");
@@ -845,6 +872,7 @@ SamplingResult QarpSimulator::program_run(const Program&          program,
                                           std::optional<uint32_t> seed,
                                           const std::optional<std::vector<std::complex<double>>>&
                                                                   initial_state) const {
+    const uint64_t dim = register_dim(n_qubits, "program_run");
     check_program_width(program, n_qubits, "program_run");
     if (noise_active())
         throw std::runtime_error(
@@ -868,7 +896,6 @@ SamplingResult QarpSimulator::program_run(const Program&          program,
             "QarpSimulator::program_run: the last gates kernel's measurements are "
             "not terminal");
 
-    const uint64_t dim    = uint64_t{1} << n_qubits;
     const uint32_t base_s = seed.has_value() ? *seed : std::random_device{}();
     std::vector<std::complex<double>> state(dim);
     if (initial_state) {
@@ -906,31 +933,25 @@ QarpSimulator::statevector(const std::vector<Command>& commands,
             "Either disable the noise model (noise_model.enabled=False) or "
             "use run() for trajectory simulation.");
 
-    const ITYPE dim = ITYPE{1} << n_qubits;
+    const uint64_t dim = register_dim(n_qubits, "statevector");
 
     // Every kernel call is a pass over 2^n amplitudes; fusion trades gates
     // for passes (fusion_max_qubits).
     const auto fused = fuse_for_dispatch(commands, n_qubits);
 
-    CTYPE* raw = allocate_quantum_state(dim);
+    const StateBuffer buffer = allocate_state(dim);
+    auto* state = reinterpret_cast<std::complex<double>*>(buffer.get());
     if (initial_state) {
-        validate_initial_state(*initial_state, static_cast<uint64_t>(dim),
-                               "statevector");
-        std::copy(initial_state->begin(), initial_state->end(),
-                  reinterpret_cast<std::complex<double>*>(raw));
+        validate_initial_state(*initial_state, dim, "statevector");
+        std::copy(initial_state->begin(), initial_state->end(), state);
     } else {
-        initialize_quantum_state(raw, dim);
+        initialize_quantum_state(buffer.get(), static_cast<ITYPE>(dim));
     }
 
     for (const auto& cmd : fused)
-        apply_command(cmd, reinterpret_cast<std::complex<double>*>(raw), static_cast<uint64_t>(dim));
+        apply_command(cmd, state, dim);
 
-    std::vector<std::complex<double>> sv(
-        reinterpret_cast<std::complex<double>*>(raw),
-        reinterpret_cast<std::complex<double>*>(raw) + dim);
-
-    release_quantum_state(raw);
-    return sv;
+    return std::vector<std::complex<double>>(state, state + dim);
 }
 
 // ── expectation / transition / batch_expectation ─────────────────────────────
@@ -1002,7 +1023,7 @@ SamplingResult QarpSimulator::run_validated(
     // The footgun (a ConditionalBlock composed as a sibling of the measurement
     // feeding it) is surfaced one layer up, where the program is user-authored
     // — see Engine.build and qx.uninitialised_condition_cbits.
-    const uint64_t dim    = uint64_t{1} << n_qubits;
+    const uint64_t dim    = register_dim(n_qubits, "run");
     const uint32_t base_s = seed.has_value() ? *seed : std::random_device{}();
 
     if (initial_state)
@@ -1318,12 +1339,13 @@ QarpSimulator::unitary_matrix(const std::vector<Command>& commands,
             "evolution is not unitary.  Disable noise (enabled=False) or use "
             "run() for stochastic sampling.");
 
-    const ITYPE dim = ITYPE{1} << n_qubits;
+    const auto dim = static_cast<ITYPE>(register_dim(n_qubits, "unitary_matrix", 2));
     Eigen::MatrixXcd U(dim, dim);
 
     for (ITYPE col = 0; col < dim; ++col) {
         // Allocate and initialise to |col⟩
-        CTYPE* raw = allocate_quantum_state(dim);
+        const StateBuffer buffer = allocate_state(static_cast<uint64_t>(dim));
+        CTYPE* raw = buffer.get();
         std::fill(raw, raw + dim, CTYPE{0., 0.});
         raw[col] = {1., 0.};
 
@@ -1334,8 +1356,6 @@ QarpSimulator::unitary_matrix(const std::vector<Command>& commands,
 
         for (ITYPE row = 0; row < dim; ++row)
             U(static_cast<int>(row), static_cast<int>(col)) = raw[row];
-
-        release_quantum_state(raw);
     }
     return U;
 }
@@ -1568,8 +1588,7 @@ static std::vector<double> run_gradient_core(
             "QarpSimulator::run_gradient: trajectory commands (Measure / "
             "Reset / classical condition) are not differentiable.");
 
-    const ITYPE dim = ITYPE{1} << n_qubits;
-    const uint64_t dim_u = static_cast<uint64_t>(dim);
+    const uint64_t dim_u = register_dim(n_qubits, "run_gradient");
 
     std::unordered_map<std::string, size_t> param_index;
     for (size_t i = 0; i < param_order.size(); ++i)
@@ -1586,9 +1605,9 @@ static std::vector<double> run_gradient_core(
     }
 
     // 1. Forward pass: |ψ_n⟩ = U|ψ₀⟩ (|0…0⟩ unless seeded).
-    CTYPE* psi_raw = allocate_quantum_state(dim);
-    initialize_quantum_state(psi_raw, dim);
-    auto* psi = reinterpret_cast<std::complex<double>*>(psi_raw);
+    const StateBuffer psi_buffer = allocate_state(dim_u);
+    initialize_quantum_state(psi_buffer.get(), static_cast<ITYPE>(dim_u));
+    auto* psi = reinterpret_cast<std::complex<double>*>(psi_buffer.get());
     if (initial_state) {
         validate_initial_state(*initial_state, dim_u, "run_gradient");
         std::copy(initial_state->begin(), initial_state->end(), psi);
@@ -1637,7 +1656,6 @@ static std::vector<double> run_gradient_core(
         apply_command_dagger(sim, cmd_concrete, phi.data(), dim_u);
     }
 
-    release_quantum_state(psi_raw);
     return grad;
 }
 
