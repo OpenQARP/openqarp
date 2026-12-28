@@ -9,12 +9,16 @@
 **Scope:**
 - C++: `src/qarpx/include/qarpx/parallel/thread_pool.h`,
   `src/qarpx/src/parallel/thread_pool.cpp` (no workers where there are no threads),
+  `src/qarpx/CMakeLists.txt` (hidden symbols in the browser build),
   `src/qarpx/python/CMakeLists.txt` (linker option).
 - Packaging and CI: `pyproject.toml` (`[tool.cibuildwheel.pyodide]`, one classifier),
-  `.github/workflows/wheels.yml` (one job, and `publish` waits for it).
-- Docs: `docs/source/installation.rst` (new section), `README.rst` and its mirror
-  `docs/source/getting_started.rst` (the sentence that lists the wheels),
+  `.github/workflows/wheels.yml` (one job, `publish` waits for it, and the two comments
+  that count the wheels).
+- Docs: `docs/source/installation.rst` (new section, and the list of platforms under
+  *Requirements*), `README.rst` and its mirror `docs/source/getting_started.rst` (the
+  wheels badge, its alt text, and the sentence that lists the wheels),
   `RELEASING.md` (wheel count, pre-flight), `CHANGELOG.md`.
+- `.gitignore`: `.pyodide_build/`, which a local build leaves in the source folder.
 - Records: `docs/contributions/browser_wheel_plan.md` (this file),
   `docs/contributions/README.md` (index row).
 
@@ -38,18 +42,20 @@ already uses, builds them.
 ### Measured
 
 A trial build at `develop` `9a46353` with a patch equivalent to the source changes below,
-by cibuildwheel 4.1.0 on macOS arm64 with five compile jobs:
+by cibuildwheel 4.1.0 on macOS arm64.  The two builds ran at the same time, with five
+compile jobs each:
 
 | | Python 3.13 | Python 3.14 |
 |---|---|---|
-| Runs in | Pyodide 0.28 and 0.29 | Pyodide 314 |
+| Installs by name in | Pyodide 0.29.4 and 0.29.5 | Pyodide 314.0.2 |
 | Tag | `cp313-cp313-pyemscripten_2025_0_wasm32` | `cp314-cp314-pyemscripten_2026_0_wasm32` |
-| Wheel | 2.0 MB | 2.0 MB |
-| Build and `synthesis_smoke.py` | 290 s | 330 s |
+| Wheel | 1.4 MB | 1.4 MB |
+| Build and the test command below | 238 s | 204 s |
 
 - **Installing by name.**  With both wheels in one test index, `micropip` in Chrome took
   the matching one in Pyodide 0.29.5 and in 314.0.2, and 1000 shots of a mid-circuit
-  measurement gave the exact result in both.
+  measurement gave the exact result in both.  Pyodide 0.28.0, 0.28.3, 0.29.0 and 0.29.3
+  refuse the 3.13 wheel: their `micropip` does not know the `pyemscripten` tag.
 - **The Python test suite**, run in Pyodide 0.29.4 and 314.0.0 under Node, without the
   repository's own checks (`test_docs`, `test_stubs`, `test_templates`, `test_benchmarks`,
   `test_abi_stamp`, `test_import_time`, `test_conventions_*`), `test_mpi_config` and the
@@ -57,6 +63,17 @@ by cibuildwheel 4.1.0 on macOS arm64 with five compile jobs:
   The same 18 fail and 13 error on both, for three reasons: 21 start another process,
   1 starts a Python thread, and 9 need an extra that was not installed.  None is a wrong
   number.
+
+- **The test command below**, with the configuration of the API sketch: 772 pass and
+  102 skip on each version.  Without the `thread_pool` change 15 of them fail with
+  `RuntimeError: thread constructor failed`, cibuildwheel exits with 1, and there is no
+  wheel.
+- **Large registers.**  A 32-bit address space holds a statevector of 26 qubits at most.
+  `statevector()` at 27 qubits raises `ValueError`, and at 28 or more it ends Python with
+  `memory access out of bounds`.  Sampling raises up to 31 qubits and ends Python at 32.
+
+The first two points were measured on wheels built without the hidden symbols described
+under *Linking*, and the table and the test command on wheels built with them.
 
 Not tried: the build on a Linux runner, Safari and Firefox.
 
@@ -71,36 +88,68 @@ exception still reaches the caller through the future.  Results do not depend on
 shot partition and the per-shot seeds are fixed before scheduling.  Every other platform
 compiles the code it compiles today.
 
+The pool is also what noisy sampling from 16 shots and `transpile_parallel` with two or
+more blocks run on.  `blas_threads.cpp` stays as it is: `QARP_BLAS_THREADS=pool` looks for
+scipy's own OpenBLAS library, which Pyodide's scipy does not have.
+
 **Linking.**  The Emscripten linker rejects `--exclude-libs`, which
 `python/CMakeLists.txt` passes on every Unix.  The condition becomes
 `UNIX AND NOT EMSCRIPTEN`.  The option keeps SymEngine's symbols from reaching other
-extensions; Pyodide links extensions as side modules that export only `PyInit_qarpx`, so
-nothing is lost.
+extensions, and in a page that matters as well: Pyodide loads all extensions into one
+table of symbols, where the first definition of a name wins.  Two small test extensions
+that define the same C++ names showed it: the second one got the first one's values for a
+function pointer, a weak function and a variable.  Built without the option, `qarpx`
+exports 18,908 symbols, most of them SymEngine's.
+
+Two settings close it, and both are needed.  `src/qarpx/CMakeLists.txt` compiles
+everything with hidden visibility when the target is Emscripten, before it fetches
+SymEngine; alone, that leaves 163 exports, most of them csim's functions, which its
+`type.hpp` marks for export.  `PYODIDE_BUILD_EXPORTS=pyinit` tells the linker to export
+the entry point only; alone, it leaves 6,313.  Together they leave 37: `PyInit_qarpx`, two
+that WebAssembly needs, and type information of nanobind, Boost and the standard library.
+The wheel is 0.6 MB smaller for it.
 
 **Bindings.**  No signature changes, so `QARPX_ABI_VERSION` and `qarpx.pyi` stay.
 
-**Configuration.**  `[tool.cibuildwheel.pyodide]` turns OpenMP off and downloads the
-pinned Boost headers.  The existing `build` list (`cp311-*` to `cp314-*`) already selects
-the two Pyodide builds, and cibuildwheel's version pins the Pyodide version of each.
+**Configuration.**  `[tool.cibuildwheel.pyodide]` turns OpenMP off, downloads the pinned
+Boost headers, and keeps the exports to the entry point.  The existing `build` list
+(`cp311-*` to `cp314-*`) already selects the two Pyodide builds, and cibuildwheel's version
+pins the Pyodide version of each.  `test-requires` stays without versions, so that `pip`
+can take the newest `hypothesis` that has a wheel for each Python.
 
 **CI.**  `wheels.yml` gains the job `build_browser_wheels`, one run per Python version, on
-the same triggers as the others: tags, weekly, on demand.  `publish` waits for it.  The
-per-change `ci` stays as it is.
+the same triggers as the others: tags, weekly, on demand.  It sets
+`CIBW_PLATFORM: pyodide` and uploads its wheels as `cibw-wheels-pyodide-<python>`, because
+`publish` collects the artifacts named `cibw-*`.  `publish` waits for it.  The per-change
+`ci` stays as it is.
 
 **Extras and dependencies.**  An extra works in a page when its packages have a browser or
 pure-Python wheel.  `ipython`, a runtime dependency, brings 12 more packages with it; a
 page that wants a shorter download loads the other dependencies from Pyodide and installs
-with `deps=False`.  Making `ipython` optional is not part of this plan.
+with `deps=False`.  Without `ipython`, `import qarp` works and drawing a circuit does not.
+Making `ipython` optional is not part of this plan.
+
+**Large registers.**  The crash above is not only the browser's.  The backend computes the
+size of a statevector as `1 << n_qubits` and does not check it.  On macOS, openqarp 0.2.1
+ends Python for `statevector()` on 50 qubits, and for 60 with a gate on it, and returns an
+empty state for 64.  The size check is a bug fix with a regression test, on its own branch
+`bugfix/register-size`, and not part of this plan.  `installation.rst` names the limit of
+26 qubits.
 
 No convention changes: §13–§20 say nothing this touches.
 
 ### Decisions for the reviewer to confirm
 
-1. **Both Python versions are published.**  3.14 is what Pyodide ships now; 3.13 keeps
-   pages on Pyodide 0.28 and 0.29 working.  The second costs one more CI job.
+The author decided all three on 2026-12-28.
+
+1. **Both Python versions are published.**  3.14 is what Pyodide ships now; 3.13 serves
+   pages on Pyodide 0.29.4 and later 0.29 releases, and no earlier ones.  The second costs
+   one more CI job.
 2. **A failing browser build stops the release**, as any other wheel does.  The weekly run
    shows a break before a tag does.  The alternative, publishing without it, would leave
    pages that ask for the new version with an error.
+3. **The size check for large registers is released before these wheels.**  Without it, one
+   line of code with too many qubits ends the page's whole Python session.
 
 ### Considered and not chosen
 
@@ -138,15 +187,25 @@ inline constexpr bool kHasThreads = true;
 #endif
 ```
 
+In `src/qarpx/CMakeLists.txt`, before SymEngine is fetched:
+
+```cmake
+if(EMSCRIPTEN)
+    set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+    set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+endif()
+```
+
 In `pyproject.toml`:
 
 ```toml
 [tool.cibuildwheel.pyodide]
+environment = { PYODIDE_BUILD_EXPORTS = "pyinit" }
 config-settings = { "cmake.define.QARP_USE_OPENMP" = "OFF", "cmake.define.QARP_FETCH_BOOST" = "ON" }
 test-requires = ["pytest", "hypothesis"]
 test-command = [
     "python {project}/scripts/ci/synthesis_smoke.py",
-    "python -m pytest -p no:cacheprovider {project}/tests/test_transpiler {project}/tests/test_operators {project}/tests/test_algorithms/test_primitives {project}/tests/test_blocks/test_mcm_execution.py",
+    "python -m pytest -p no:cacheprovider {project}/tests/test_transpiler {project}/tests/test_operators {project}/tests/test_algorithms/test_primitives {project}/tests/test_blocks/test_mcm_execution.py {project}/tests/test_devices/test_noise_model.py {project}/tests/test_algorithms/test_composite/test_qpe.py",
 ]
 ```
 
@@ -154,15 +213,18 @@ test-command = [
 
 The tests exist already and carry their own oracles.  What is new is running them on the
 browser wheel, inside cibuildwheel, before it can be published.  The set below has no test
-that needs a process, a thread or an extra: 717 pass and 102 skip, in about 16 s, on both
-versions.
+that needs a process, a thread or an extra: 772 pass and 102 skip on both
+versions, in 10 to 19 s.
 
 | Test | Oracle | Location |
 |---|---|---|
 | Unitary synthesis on the built wheel | the input unitary, up to a global phase | `scripts/ci/synthesis_smoke.py` |
 | Sampling through the pool: 1000 shots with mid-circuit measurements and feed-forward | analytic outcomes and a 5σ binomial bound | `tests/test_blocks/test_mcm_execution.py` |
-| The same file fails on a browser wheel built without the `thread_pool` change | the platform: no thread can start | run once in Phase 1, recorded here |
-| Operators, transpiler, primitives in WebAssembly | those tests' own references | `tests/test_operators`, `tests/test_transpiler`, `tests/test_algorithms/test_primitives` |
+| Noisy sampling through the pool | those tests' own references | `tests/test_algorithms/test_composite/test_qpe.py` |
+| The test command fails on a browser wheel built without the `thread_pool` change | the platform: no thread can start | done on the trial build, see *Measured*; repeated once in Phase 1 |
+| `transpile_parallel` on two blocks, and an exception thrown inside a pool task | the same blocks one at a time; the exception reaches the caller | by hand on the built wheel in Phase 1, recorded here |
+| The wheel exports no SymEngine and no csim symbol | the export section of the WebAssembly module | by hand in Phase 1, recorded here |
+| Operators, transpiler, primitives, noise models in WebAssembly | those tests' own references | `tests/test_operators`, `tests/test_transpiler`, `tests/test_algorithms/test_primitives`, `tests/test_devices/test_noise_model.py` |
 | Native threading is unchanged | the existing C++ and Python threading tests | `src/qarpx/tests/test_cpu_budget.cpp`, `tests/test_engines/test_threading.py` |
 | A page installs the built wheel by name and samples a circuit | analytic outcome | by hand in Chrome, Firefox and Safari in Phase 2, recorded here |
 
@@ -173,9 +235,9 @@ The page in `installation.rst` is the example.
 
 ### Phase 1 — The source builds for the browser
 
-- [ ] `kHasThreads`, the pool and `submit`; the linker condition.
-- [ ] `[tool.cibuildwheel.pyodide]` and the classifier
-      `Environment :: WebAssembly :: Emscripten`.
+- [ ] `kHasThreads`, the pool and `submit`; the linker condition; hidden symbols.
+- [ ] `[tool.cibuildwheel.pyodide]`, the classifier
+      `Environment :: WebAssembly :: Emscripten`, and `.pyodide_build/` in `.gitignore`.
 - [ ] Both wheels build and pass the test command; the wheel without the `thread_pool`
       change fails it.
 - [ ] The native C++ and Python suites pass.
@@ -185,12 +247,14 @@ The page in `installation.rst` is the example.
 - [ ] `build_browser_wheels` in `wheels.yml`; `publish` needs it.
 - [ ] `wheels` run on the branch by `workflow_dispatch`, green on Linux.
 - [ ] `installation.rst`: a section with the page above and the limits (one thread, no
-      processes, no GPU, which extras work, which Pyodide goes with which Python);
+      processes, no GPU, 26 qubits, which extras work, which Pyodide goes with which
+      Python);
       `README.rst` and its mirror; `RELEASING.md`; `CHANGELOG.md` under *Unreleased*.
 - [ ] The page from `installation.rst`, against the built wheel, in Chrome, Firefox and
       Safari.
 
-The wheels reach PyPI with the first release tagged after this lands.
+The wheels reach PyPI with the first release tagged after this lands.  The size check is in
+an earlier release.
 
 ## Deviations log
 
