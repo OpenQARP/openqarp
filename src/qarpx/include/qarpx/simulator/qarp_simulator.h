@@ -30,6 +30,10 @@ namespace qarpx {
 ///   auto sv     = sim.statevector(commands, n_qubits);        // full state
 ///   auto batch  = sim.batch_run(cmds, n_q, 1024, param_sets); // VQE sweep
 ///   auto U      = sim.unitary_matrix(cmds, n_qubits);         // full unitary
+///
+/// Each of these throws std::invalid_argument when no array can hold the
+/// result (n_qubits < 0 or > 58 on a 64-bit build, > 29 for a unitary) and
+/// std::bad_alloc when memory runs out.
 class QarpSimulator {
 public:
     QarpSimulator();
