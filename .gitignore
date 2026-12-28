@@ -24,6 +24,7 @@ dist/
 eggs/
 sdist/
 wheels/
+.pyodide_build/
 
 # Unit test and code coverage
 .cache

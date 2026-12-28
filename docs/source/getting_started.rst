@@ -16,9 +16,9 @@ Open Quantum Application Research Package
    :target: https://pypi.org/project/openqarp/
    :alt: Supported Python versions
 
-.. |wheels| image:: https://img.shields.io/badge/wheels-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-2B4DFF?labelColor=201B34
+.. |wheels| image:: https://img.shields.io/badge/wheels-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows%20%C2%B7%20browser-2B4DFF?labelColor=201B34
    :target: https://pypi.org/project/openqarp/#files
-   :alt: Wheels for Linux, macOS and Windows
+   :alt: Wheels for Linux, macOS, Windows and the browser
 
 .. |license| image:: https://img.shields.io/github/license/OpenQARP/openqarp?labelColor=201B34&color=2B4DFF
    :target: https://github.com/OpenQARP/openqarp/blob/develop/LICENSE
@@ -66,10 +66,11 @@ Install
    pip install openqarp
 
 Wheels ship for Linux (x86_64, arm64), macOS (Apple silicon, Intel) and
-Windows on Python 3.11–3.14.  Anywhere else ``pip`` compiles the C++ backend
-from source, which takes a few minutes.  For GPUs, editable installs, or a
-build on a machine with little memory, see the `Installation Guide`_.  The
-distribution is named ``openqarp``; the package you import is ``qarp``.
+Windows on Python 3.11–3.14, and for web pages (Pyodide) on Python 3.13 and
+3.14.  Anywhere else ``pip`` compiles the C++ backend from source, which takes
+a few minutes.  For web pages, GPUs, editable installs, or a build on a
+machine with little memory, see the `Installation Guide`_.  The distribution
+is named ``openqarp``; the package you import is ``qarp``.
 
 ----
 

@@ -27,7 +27,7 @@ target_link_libraries(qarpx_pymod PRIVATE qarpx)
 # 0.0 after `import qarpx`, and the absorber then segfaulted).
 if(APPLE)
     target_link_options(qarpx_pymod PRIVATE "LINKER:-exported_symbol,_PyInit_qarpx")
-elseif(UNIX)
+elseif(UNIX AND NOT EMSCRIPTEN)  # wasm-ld has no --exclude-libs; see PYODIDE_BUILD_EXPORTS in pyproject.toml
     target_link_options(qarpx_pymod PRIVATE "LINKER:--exclude-libs,ALL")
 endif()
 

@@ -13,6 +13,14 @@
 
 namespace qarpx {
 
+/// False where the platform cannot start a thread: the pool then has no
+/// workers and `submit` runs the task on the caller.
+#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
+inline constexpr bool kHasThreads = false;
+#else
+inline constexpr bool kHasThreads = true;
+#endif
+
 /// Fixed-size thread pool for parallel block compilation/transpilation.
 ///
 /// Provides a simple submit() API that returns a std::future.
@@ -39,6 +47,10 @@ public:
             std::bind(std::forward<F>(f), std::forward<Args>(args)...)
         );
         auto future = task->get_future();
+        if constexpr (!kHasThreads) {
+            (*task)();
+            return future;
+        }
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (stopped_) throw std::runtime_error("submit on stopped ThreadPool");

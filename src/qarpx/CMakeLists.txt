@@ -6,6 +6,14 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Pyodide loads every extension into one symbol table, where the first
+# definition of a name wins.  Must precede every add_subdirectory and
+# FetchContent call: targets read these when they are created.
+if(EMSCRIPTEN)
+    set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+    set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+endif()
+
 # ── Options ──
 option(QARP_WITH_MPI      "Enable MPI support"        OFF)
 option(QARP_WITH_CUDAQ_SEMICLASSICAL "Enable native Monte Carlo CUDA/cuStateVec numerics" OFF)

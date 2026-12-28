@@ -13,9 +13,10 @@ Requirements
 ============
 
 ``pip install openqarp`` needs none of the below on Linux (x86_64, arm64),
-macOS (Apple silicon, Intel) and Windows with Python 3.11–3.14: those
-platforms get a prebuilt wheel.  The requirements apply to a **source build**
-— any other platform, an editable install, or an optional backend.
+macOS (Apple silicon, Intel) and Windows with Python 3.11–3.14, nor in a web
+page (see *In a web page (Pyodide)* below): those platforms get a prebuilt
+wheel.  The requirements apply to a **source build** — any other platform, an
+editable install, or an optional backend.
 
 * **Python 3.11+**
 * a **C++20** compiler — gcc 11+, clang 14+, or Xcode 14+
@@ -84,6 +85,74 @@ Checking it worked
    --output-on-failure``.  Useful flags: ``-k REGEX`` (filter), ``--jobs N``,
    ``--no-rebuild``, ``--rerun-failed``, ``--list``.  Anything after ``--`` goes
    straight to ctest (e.g. ``-- -V`` for verbose output).
+
+In a web page (Pyodide)
+=======================
+
+`Pyodide <https://pyodide.org/>`_ is Python compiled to run inside a web page,
+so a page can run OpenQARP with nothing installed on the reader's machine.
+Save this as an ``.html`` file and open it:
+
+.. code-block:: html
+
+   <!doctype html>
+   <pre id="out">Loading</pre>
+   <script src="https://cdn.jsdelivr.net/pyodide/v314.0.2/full/pyodide.js"></script>
+   <script type="module">
+     const py = await loadPyodide();
+     await py.loadPackage("micropip");
+     const result = await py.runPythonAsync(`
+   import micropip
+   await micropip.install("openqarp")
+
+   from qarp.algorithms import Sampler
+   from qarp.blocks import SimpleBlock
+   from qarp.engines import QarpEngine
+
+   bell = SimpleBlock(2, name="bell")
+   bell.h(0)
+   bell.cx(0, 1)
+   bell.measure([(0, 0), (1, 1)])
+   bell.build()
+
+   engine = QarpEngine(seed=42)
+   engine.build([Sampler(ket=bell, n_shots=4000)])
+   str(engine.run()[0])
+   `);
+     document.getElementById("out").textContent = result;
+   </script>
+
+The Pyodide release decides the Python version, and there is a wheel for two:
+
+* **Pyodide 314** runs Python 3.14.
+* **Pyodide 0.29.4** and later 0.29 releases run Python 3.13.  Earlier
+  releases cannot install the wheel.
+
+The first visit downloads about 55 MB.  About 15 MB of that is IPython and what
+it depends on, which only ``qarp.plotting`` needs.  A page that draws no
+circuits or histograms can leave it out:
+
+.. code-block:: javascript
+
+   await py.loadPackage(["micropip", "numpy", "scipy", "sympy", "networkx", "matplotlib"]);
+   await py.runPythonAsync(`
+   import micropip
+   await micropip.install("openqarp", deps=False)
+   `);
+
+What a page cannot do:
+
+* **Threads and processes.**  The simulator runs on one thread, whatever
+  ``QARP_NUM_THREADS`` says.  Unless you load Pyodide in a web worker, that is
+  the thread that draws the page, which freezes during a long run.
+* **More than 26 qubits** in a statevector: the page's Python has a 32-bit
+  address space.
+* **GPUs and remote devices.**  ``CudaqEngine`` needs a source build, and
+  ``RemoteOqtopusTransport`` a network connection that a page is not allowed to
+  open.  ``OqtopusEngine`` with ``LocalOqtopusTransport`` works.
+* **Most extras.**  ``[openfermion]`` works, on Python 3.14 only.  ``[mps]``,
+  ``[hypergraph]``, ``[convex-optim]`` and ``[cliffordt]`` need packages that
+  have no wheel for the browser.
 
 When the build fails
 ====================

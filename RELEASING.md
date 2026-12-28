@@ -66,11 +66,13 @@ in which the old name still works and emits a `DeprecationWarning`.
   notebooks, the LAPACK C++ build, the container CPU check).  If anything
   merged since, dispatch one:
   `gh workflow run nightly --ref develop`.
-* If C++ or packaging changed since the last `wheels` run, build the full
+* If anything merged since the last green `wheels` run, build the full
   wheel matrix without publishing — a `workflow_dispatch` run skips the
   PyPI job: `gh workflow run wheels --ref <release branch>` after step 2's
   branch is pushed.  The per-change `ci` job builds on Linux only; this is
-  the first time macOS, Windows and aarch64 see the change.
+  the first time macOS, Windows, aarch64 and the browser see the change.
+  The browser jobs run part of the test suite, so a change to a test can
+  fail them.
 
 ### 2. Release pull request
 
@@ -128,7 +130,7 @@ git tag -a vX.Y.Z "$SHA" -m "OpenQARP X.Y.Z"
 git push origin vX.Y.Z
 ```
 
-The tag push starts `wheels`: twenty wheels and the sdist, then the
+The tag push starts `wheels`: twenty-two wheels and the sdist, then the
 `publish` job, which waits for approval on the `pypi` environment.  When all
 builds are green, approve it from the run page (*Review deployments*).
 Check the result in a clean venv:

@@ -12,8 +12,8 @@
   `src/qarpx/CMakeLists.txt` (hidden symbols in the browser build),
   `src/qarpx/python/CMakeLists.txt` (linker option).
 - Packaging and CI: `pyproject.toml` (`[tool.cibuildwheel.pyodide]`, one classifier),
-  `.github/workflows/wheels.yml` (one job, `publish` waits for it, and the two comments
-  that count the wheels).
+  `.github/workflows/wheels.yml` (one job, `publish` waits for it, and the comment that
+  counts the wheels).
 - Docs: `docs/source/installation.rst` (new section, and the list of platforms under
   *Requirements*), `README.rst` and its mirror `docs/source/getting_started.rst` (the
   wheels badge, its alt text, and the sentence that lists the wheels),
@@ -75,7 +75,8 @@ compile jobs each:
 The first two points were measured on wheels built without the hidden symbols described
 under *Linking*, and the table and the test command on wheels built with them.
 
-Not tried: the build on a Linux runner, Safari and Firefox.
+Not tried: the build on GitHub's runners (a Linux arm64 container builds both wheels and
+passes the test command), and Safari itself.
 
 ## Design
 
@@ -124,9 +125,20 @@ the same triggers as the others: tags, weekly, on demand.  It sets
 `ci` stays as it is.
 
 **Extras and dependencies.**  An extra works in a page when its packages have a browser or
-pure-Python wheel.  `ipython`, a runtime dependency, brings 12 more packages with it; a
-page that wants a shorter download loads the other dependencies from Pyodide and installs
-with `deps=False`.  Without `ipython`, `import qarp` works and drawing a circuit does not.
+pure-Python wheel.  Installed by name in Chrome, each extra gave:
+
+| Extra | Pyodide 314.0.2 | Pyodide 0.29.5 |
+|---|---|---|
+| `[openfermion]` | works | needs a newer scipy than Pyodide has |
+| `[oqtopus]` | installs, but a page may not open the connection it needs | no wheel for `pydantic-core` |
+| `[mps]` | no wheel for `numba` | needs a newer scipy than Pyodide has |
+| `[hypergraph]` | no wheel for `pandas<3` | needs a newer matplotlib than Pyodide has |
+| `[convex-optim]` | no wheel for `fastcache` | no wheel for `scs` |
+| `[cliffordt]` | no wheel for `numba` | no wheel for `numba` |
+
+`ipython`, a runtime dependency, brings 12 more packages with it: the first visit downloads
+55 MB, and 41 MB when the page loads the other dependencies from Pyodide and installs with
+`deps=False`.  Without `ipython`, everything but `qarp.plotting` imports.
 Making `ipython` optional is not part of this plan.
 
 **Large registers.**  The crash above is not only the browser's.  The backend computes the
@@ -235,26 +247,35 @@ The page in `installation.rst` is the example.
 
 ### Phase 1 — The source builds for the browser
 
-- [ ] `kHasThreads`, the pool and `submit`; the linker condition; hidden symbols.
-- [ ] `[tool.cibuildwheel.pyodide]`, the classifier
+- [x] `kHasThreads`, the pool and `submit`; the linker condition; hidden symbols.
+      *(2026-12-28)*
+- [x] `[tool.cibuildwheel.pyodide]`, the classifier
       `Environment :: WebAssembly :: Emscripten`, and `.pyodide_build/` in `.gitignore`.
-- [ ] Both wheels build and pass the test command; the wheel without the `thread_pool`
-      change fails it.
-- [ ] The native C++ and Python suites pass.
+      *(2026-12-28)*
+- [x] Both wheels build and pass the test command; the wheel without the `thread_pool`
+      change fails it.  *(2026-12-28)*  macOS arm64: 772 pass and 102 skip on each, and 15
+      fail without the change.  Each wheel has 37 exports, none of them SymEngine's or
+      csim's.  On both, `transpile_parallel` on two blocks gives what `transpile` gives one
+      at a time, and an exception thrown in a pool task reaches the caller.
+- [x] The native C++ and Python suites pass.  *(2026-12-28)*  6826 Python tests.  Of the C++
+      tests the three `BlasThreads` exit-handler ones fail on this Mac, as they do on
+      `develop`.
 
 ### Phase 2 — CI and docs
 
-- [ ] `build_browser_wheels` in `wheels.yml`; `publish` needs it.
+- [x] `build_browser_wheels` in `wheels.yml`; `publish` needs it.  *(2026-12-28)*
 - [ ] `wheels` run on the branch by `workflow_dispatch`, green on Linux.
-- [ ] `installation.rst`: a section with the page above and the limits (one thread, no
+- [x] `installation.rst`: a section with the page above and the limits (one thread, no
       processes, no GPU, 26 qubits, which extras work, which Pyodide goes with which
-      Python);
-      `README.rst` and its mirror; `RELEASING.md`; `CHANGELOG.md` under *Unreleased*.
-- [ ] The page from `installation.rst`, against the built wheel, in Chrome, Firefox and
-      Safari.
+      Python); `README.rst` and its mirror; `RELEASING.md`; `CHANGELOG.md` under
+      *Unreleased*.  *(2026-12-28)*
+- [x] The page from `installation.rst`, against the built wheels, in Chrome 159, Firefox 162
+      and WebKit 27.2, the engine of Safari, on Pyodide 314.0.2 and 0.29.5.
+      *(2026-12-28)*
 
 The wheels reach PyPI with the first release tagged after this lands.  The size check is in
-an earlier release.
+an earlier release.  The PR merges shortly before that tag: `docs.openqarp.com` and the
+README on GitHub follow `develop`, and the page fails until PyPI has the wheels.
 
 ## Deviations log
 
