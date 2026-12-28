@@ -45,6 +45,18 @@ All notable changes to OpenQARP are recorded here. The format follows
   `qx.NoiseModel`, read by the base to refuse noiseless-only primitives; an
   engine with its own noise model names it differently.
 
+### Fixed
+
+- A register too large to hold raises instead of ending Python or returning a
+  wrong result.  `QarpSimulator` did not check `2**n_qubits`: `statevector`,
+  `expectation` and `run_gradient` could crash the interpreter or end it with
+  "Out of memory", and at 64 qubits `statevector` returned an empty array and
+  `run` returned counts.  A size no array can have (more than 58 qubits, or 29
+  for `unitary_matrix`, on a 64-bit machine) raises `ValueError`, and a failed
+  allocation raises `MemoryError`.
+- `QarpSimulator.statevector` and `run_gradient` free the state's memory when
+  they reject an `initial_state`.
+
 ## [0.2.1] - 2026-12-21
 
 ### Added
