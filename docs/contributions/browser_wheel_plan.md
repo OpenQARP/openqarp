@@ -142,17 +142,16 @@ pure-Python wheel.  Installed by name in Chrome, each extra gave:
 Making `ipython` optional is not part of this plan.
 
 **Large registers.**  The crash above is not only the browser's.  The backend computes the
-size of a statevector as `1 << n_qubits` and does not check it.  On macOS, openqarp 0.2.1
-ends Python for `statevector()` on 50 qubits, and for 60 with a gate on it, and returns an
-empty state for 64.  The size check is a bug fix with a regression test, on its own branch
-`bugfix/register-size`, and not part of this plan.  `installation.rst` names the limit of
-26 qubits.
+size of a statevector as `1 << n_qubits`, and 0.2.1 does not check it.  On macOS it ends
+Python for `statevector()` on 50 qubits, and for 60 with a gate on it, and returns an empty
+state for 64.  The size check is a bug fix with a regression test, merged on its own (#70),
+and not part of this plan.  `installation.rst` names the limit of 26 qubits.
 
 No convention changes: §13–§20 say nothing this touches.
 
 ### Decisions for the reviewer to confirm
 
-The author decided all three on 2026-12-28.
+The author decided the first two on 2026-12-28 and the third on 2026-12-29.
 
 1. **Both Python versions are published.**  3.14 is what Pyodide ships now; 3.13 serves
    pages on Pyodide 0.29.4 and later 0.29 releases, and no earlier ones.  The second costs
@@ -160,8 +159,9 @@ The author decided all three on 2026-12-28.
 2. **A failing browser build stops the release**, as any other wheel does.  The weekly run
    shows a break before a tag does.  The alternative, publishing without it, would leave
    pages that ask for the new version with an error.
-3. **The size check for large registers is released before these wheels.**  Without it, one
-   line of code with too many qubits ends the page's whole Python session.
+3. **The size check for large registers and these wheels go out in one release.**  Without
+   the check, one line of code with too many qubits ends the page's whole Python session.
+   It is on `develop` (#70), so every wheel built from there has it.
 
 ### Considered and not chosen
 
@@ -273,9 +273,9 @@ The page in `installation.rst` is the example.
       and WebKit 27.2, the engine of Safari, on Pyodide 314.0.2 and 0.29.5.
       *(2026-12-28)*
 
-The wheels reach PyPI with the first release tagged after this lands.  The size check is in
-an earlier release.  The PR merges shortly before that tag: `docs.openqarp.com` and the
-README on GitHub follow `develop`, and the page fails until PyPI has the wheels.
+The wheels reach PyPI with the first release tagged after this lands.  The PR merges shortly
+before that tag: `docs.openqarp.com` and the README on GitHub follow `develop`, and the page
+fails until PyPI has the wheels.
 
 ## Deviations log
 
