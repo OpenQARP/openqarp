@@ -125,8 +125,12 @@ class QMEGS(CompositeAlgorithm):
             "sampling" mode.
         target_indices: List of indices of target eigenvalues to find (Dset in the paper).
         sigma: Truncation level for time sampling.
-        eta: Error tolerance for the algorithm.
-        T: Time window for time sampling.
+        eta: Failure probability in the formula for the number of samples.
+            The failure rate can exceed it when the target overlaps are very
+            unequal; raise ``n_samples`` after ``build()`` then.
+        T: Time window for time sampling.  Eigenvalues closer than
+            ``alpha / T`` (about ``7 / T``, more for a small
+            ``p_min - p_tail``) are not told apart.
         filtering_function: Custom filtering function for time sampling.
             Defaults to truncated_gaussian_density.
         mode_dataset: Dataset generation mode.
@@ -159,7 +163,7 @@ class QMEGS(CompositeAlgorithm):
         n_shots: Union[int, Shots, None],
         target_indices: List[int],  # target eigenvalue indices (Dset in the paper)
         sigma: float = 1.0,  # truncation level
-        eta: float = 0.01,  # error tolerance
+        eta: float = 0.01,  # failure probability
         T: int = 100,  # time window
         filtering_function: Optional[Callable] = None,
         mode_dataset: Literal["analytical", "sampling"] = "analytical",
@@ -197,9 +201,8 @@ class QMEGS(CompositeAlgorithm):
         self.alpha: Any = None  # exclusion radius factor
         self.q: Any = None  # grid spacing factor
         self.sigma = sigma  # truncation level
-        self.eta = eta  # error tolerance
-        self._T_initial = T  # store initial time window for reset
-        self.T = T  # time window (may be updated in run)
+        self.eta = eta  # failure probability
+        self.T = T  # time window
         self.n_samples: Optional[int] = None
 
         # Results storage
@@ -329,8 +332,10 @@ class QMEGS(CompositeAlgorithm):
                 f"Overlaps: {self.p}"
             )
 
-        # alpha: exclusion radius factor = sqrt(log(1/(pmin - ptail)))
-        self.alpha = np.sqrt(np.log(1 / (self.pmin - self.ptail)))
+        # alpha: exclusion radius factor.  The proof of Theorem 1 needs
+        # exp(-alpha^2 / 18) <= (pmin - ptail) / 8; below that, the shoulder of
+        # a found peak can exceed the next peak.
+        self.alpha = 3 * np.sqrt(2 * np.log(8 / (self.pmin - self.ptail)))
 
         # q: grid spacing factor = sqrt(log(2*pmin/(ptail + pmin)))
         self.q = np.sqrt(np.log(2 * self.pmin / (self.ptail + self.pmin)))
@@ -583,8 +588,7 @@ class QMEGS(CompositeAlgorithm):
         if self.q is None or self.alpha is None or self.n_samples is None:
             raise ValueError("Algorithm parameters not set. Call build() before run().")
 
-        # Clear previous results and reset T to initial value
-        self.T = self._T_initial
+        # Clear previous results
         self.dataset = None
         self.res = None
         self.x_to_plot = []
@@ -593,10 +597,6 @@ class QMEGS(CompositeAlgorithm):
         # Generate measurement dataset
         dataset = self.generate_data()
         self.dataset = dataset
-
-        # Update T (time window) based on actual data range
-        t_list = np.array([x[0] for x in dataset])
-        self.T = max(t_list) - min(t_list)
 
         # Generate theta grid
         # J: number of grid points = floor(2π*T/q)

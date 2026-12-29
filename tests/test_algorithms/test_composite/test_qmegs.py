@@ -235,6 +235,8 @@ class TestQMEGSRun:
         self, synthesized_unitary, simple_trial_state, target_indices_fixture
     ):
         target_indices, _, eigenvalues = target_indices_fixture
+        np.random.seed(42)
+
         qmegs = QMEGS(
             unitary=synthesized_unitary,
             state=simple_trial_state,
@@ -252,6 +254,28 @@ class TestQMEGSRun:
         found_eigenvalues = sorted(result)
         for found, expected in zip(found_eigenvalues, expected_eigenvalues, strict=True):
             assert abs(found - expected) < 0.1, f"Found {found}, expected {expected}"
+
+    @pytest.mark.parametrize("seed", [0, 1, 2])
+    @pytest.mark.parametrize("overlap, sigma", [(0.55, 3.0), (0.65, 1.0)])
+    def test_run_finds_both_eigenvalues_with_unequal_overlaps(self, overlap, sigma, seed):
+        """H = Z/2 has eigenvalues ±1/2, and Ry(θ)|0⟩ overlaps them by
+        cos²(θ/2) and sin²(θ/2).  The shoulder of the larger peak must not be
+        returned as the second eigenvalue."""
+        np.random.seed(seed)
+        state = SimpleBlock(1, name="trial")
+        state.ry(0, float(2 * np.arccos(np.sqrt(overlap))))
+        qmegs = QMEGS(
+            unitary=SynthesizedTimeEvolutionBlock(n_qubits=1, operator=QubitOperator("Z0") * 0.5),
+            state=state,
+            n_shots=qarp.EXACT,
+            target_indices=[0, 1],
+            sigma=sigma,
+            T=100,
+            mode_dataset="analytical",
+        ).build()
+
+        np.testing.assert_allclose(sorted(qmegs.run()), [-0.5, 0.5], atol=0.02)
+        assert qmegs.T == 100
 
     def test_run_multiple_times_consistent(
         self, synthesized_unitary, simple_trial_state, target_indices_fixture
@@ -625,8 +649,9 @@ class TestQMEGSOverlaps:
             overlaps=(pmin, ptail),
         ).build()
         assert qmegs.p is None and qmegs.eigenvalues is None
-        # Hand-computed parameter formulas from arXiv:2402.01013.
-        assert qmegs.alpha == pytest.approx(np.sqrt(np.log(1 / (pmin - ptail))))
+        # Hand-computed parameter formulas from arXiv:2402.01013; alpha from
+        # the proof of Theorem 1.
+        assert np.exp(-(qmegs.alpha**2) / 18) == pytest.approx((pmin - ptail) / 8)
         assert qmegs.q == pytest.approx(np.sqrt(np.log(2 * pmin / (pmin + ptail))))
         expected_n = int(
             round(np.log((100 / qmegs.q + len(target_indices)) / 0.01) / (pmin - ptail) ** 2)
@@ -733,7 +758,7 @@ class TestQMEGSOverlaps:
         )
         good = QMEGS(overlaps=np.array([pmin, ptail]), **kwargs).build()
         assert good.p is None
-        assert good.alpha == pytest.approx(np.sqrt(np.log(1 / (pmin - ptail))))
+        assert np.exp(-(good.alpha**2) / 18) == pytest.approx((pmin - ptail) / 8)
         with pytest.raises(ValueError, match="ptail < pmin"):
             QMEGS(overlaps=np.array([0.1, 0.6]), **kwargs)
 

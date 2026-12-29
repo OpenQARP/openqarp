@@ -47,6 +47,16 @@ All notable changes to OpenQARP are recorded here. The format follows
 
 ### Fixed
 
+- `QMEGS` returned the same eigenvalue twice and missed another for most
+  trial states whose overlaps with the target eigenstates differ.  The
+  exclusion interval `alpha / T` around each peak found was too narrow, for
+  two reasons.  `alpha` was less than a quarter of what the proof of
+  Theorem 1 in arXiv:2402.01013 needs; it is now
+  `3 sqrt(2 log(8 / (p_min - p_tail)))`.
+  `run()` also replaced the time window `T` by the range of the sampled
+  times, about `2 T` at the default `sigma`; it now keeps the `T` it was
+  given, so the search grid `q / T` is coarser by the same factor.
+  Eigenvalues closer than `alpha / T`, about `7 / T`, need a larger `T`.
 - A register too large to hold raises instead of ending Python or returning a
   wrong result.  `QarpSimulator` did not check `2**n_qubits`: `statevector`,
   `expectation` and `run_gradient` could crash the interpreter or end it with
