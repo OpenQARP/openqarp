@@ -126,7 +126,9 @@ class QMEGS(CompositeAlgorithm):
         target_indices: List of indices of target eigenvalues to find (Dset in the paper).
         sigma: Truncation level for time sampling.
         eta: Error tolerance for the algorithm.
-        T: Time window for time sampling.
+        T: Time window for time sampling.  Eigenvalues closer than
+            ``alpha / T`` (about ``7 / T``, more for a small
+            ``p_min - p_tail``) are not told apart.
         filtering_function: Custom filtering function for time sampling.
             Defaults to truncated_gaussian_density.
         mode_dataset: Dataset generation mode.
@@ -328,8 +330,10 @@ class QMEGS(CompositeAlgorithm):
                 f"Overlaps: {self.p}"
             )
 
-        # alpha: exclusion radius factor = sqrt(log(1/(pmin - ptail)))
-        self.alpha = np.sqrt(np.log(1 / (self.pmin - self.ptail)))
+        # alpha: exclusion radius factor.  The proof of Theorem 1 needs
+        # exp(-alpha^2 / 18) <= (pmin - ptail) / 8; below that, the shoulder of
+        # a found peak can exceed the next peak.
+        self.alpha = 3 * np.sqrt(2 * np.log(8 / (self.pmin - self.ptail)))
 
         # q: grid spacing factor = sqrt(log(2*pmin/(ptail + pmin)))
         self.q = np.sqrt(np.log(2 * self.pmin / (self.ptail + self.pmin)))

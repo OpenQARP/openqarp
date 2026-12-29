@@ -1614,7 +1614,10 @@ engine must support the same primitive and time-dependent unitary block.
 
 - **sigma** (float): Truncation level for Gaussian filtering. Smaller values concentrate sampling near t=0. Default: 1.0
 - **eta** (float): Error tolerance controlling the number of samples. Smaller values require more samples but improve accuracy. Default: 0.01
-- **T** (int): Time window for sampling. Larger values provide better eigenvalue resolution but require more circuit depth. Default: 100
+- **T** (int): Time window for sampling. Larger values provide better eigenvalue resolution but require more circuit depth. Default: 100.
+  To tell apart two target eigenvalues separated by :math:`\Delta`, choose :math:`T > \alpha/\Delta` with
+  :math:`\alpha = 3\sqrt{2\log(8/(p_{\min}-p_{\mathrm{tail}}))}`, which is about 7 for two equal overlaps and 9 for
+  :math:`p_{\min}-p_{\mathrm{tail}} = 0.1`. With a smaller :math:`T` one of the returned values can be wrong
 - **mode_dataset** (str): ``'analytical'`` computes the signal from the eigendecomposition; ``'sampling'`` executes one circuit per sampled time
 - **mode_time** (str): Time sampling method - :code:`'rvs'` for fast scipy sampling or :code:`'rejection_sampling'` for custom filtering functions
 - **filtering_function** (callable): Custom acceptance density for ``mode_time='rejection_sampling'``. Defaults to the truncated Gaussian density
