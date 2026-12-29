@@ -125,7 +125,9 @@ class QMEGS(CompositeAlgorithm):
             "sampling" mode.
         target_indices: List of indices of target eigenvalues to find (Dset in the paper).
         sigma: Truncation level for time sampling.
-        eta: Error tolerance for the algorithm.
+        eta: Failure probability in the formula for the number of samples.
+            The failure rate can exceed it when the target overlaps are very
+            unequal; raise ``n_samples`` after ``build()`` then.
         T: Time window for time sampling.  Eigenvalues closer than
             ``alpha / T`` (about ``7 / T``, more for a small
             ``p_min - p_tail``) are not told apart.
@@ -161,7 +163,7 @@ class QMEGS(CompositeAlgorithm):
         n_shots: Union[int, Shots, None],
         target_indices: List[int],  # target eigenvalue indices (Dset in the paper)
         sigma: float = 1.0,  # truncation level
-        eta: float = 0.01,  # error tolerance
+        eta: float = 0.01,  # failure probability
         T: int = 100,  # time window
         filtering_function: Optional[Callable] = None,
         mode_dataset: Literal["analytical", "sampling"] = "analytical",
@@ -199,7 +201,7 @@ class QMEGS(CompositeAlgorithm):
         self.alpha: Any = None  # exclusion radius factor
         self.q: Any = None  # grid spacing factor
         self.sigma = sigma  # truncation level
-        self.eta = eta  # error tolerance
+        self.eta = eta  # failure probability
         self.T = T  # time window
         self.n_samples: Optional[int] = None
 
