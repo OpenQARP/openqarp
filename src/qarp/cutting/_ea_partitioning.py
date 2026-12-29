@@ -50,10 +50,9 @@ def find_valid_combination(subgroups: list, max_sizes: list):
         for perm in permutations(subgroups):
             if all(perm[i] <= max_sizes[i] for i in range(len(subgroups))):
                 return True, [[i] for i in perm]
-    subgroups.sort(reverse=True)
     data_structures: list = [[] for _ in max_sizes]
     remaining = max_sizes[:]
-    for number in subgroups:
+    for number in sorted(subgroups, reverse=True):
         placed = False
         for i in range(len(data_structures)):
             if remaining[i] >= number:

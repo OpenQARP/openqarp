@@ -1,5 +1,6 @@
 """Tests for EAPartitioning."""
 
+import numpy as np
 import pytest
 
 import qarpx as qx
@@ -84,3 +85,25 @@ def test_subcircuits_are_filtered_correctly():
                 assert all(q < local_n for q in cmd.qubits), (
                     f"qubit out of local range in subcircuit (local_n={local_n})"
                 )
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_automatic_partition_preserves_component_indices(seed):
+    """The reported zero-cut partition must fit and retain the CX connection."""
+    cmds, n = _toy_circuit_cmds(4, [(1, 2)])
+    capacities = [2, 2]
+    random_state = np.random.get_state()
+    try:
+        np.random.seed(seed)
+        result = EAPartitioning(cmds, n, capacities, verbose=False).cut()
+    finally:
+        np.random.set_state(random_state)
+
+    assert result.n_cuts == 0
+    assert len(result.subcircuit_qubits) == len(capacities)
+    assert all(
+        len(qubits) <= capacity
+        for qubits, capacity in zip(result.subcircuit_qubits, capacities, strict=True)
+    )
+    assert sorted(q for qubits in result.subcircuit_qubits for q in qubits) == list(range(n))
+    assert any({1, 2} <= set(qubits) for qubits in result.subcircuit_qubits)
