@@ -255,6 +255,26 @@ class TestQMEGSRun:
         for found, expected in zip(found_eigenvalues, expected_eigenvalues, strict=True):
             assert abs(found - expected) < 0.1, f"Found {found}, expected {expected}"
 
+    @pytest.mark.parametrize("seed", [0, 1, 2])
+    def test_run_finds_both_eigenvalues_with_unequal_overlaps(self, seed):
+        """H = Z/2 has eigenvalues ±1/2, and Ry(θ)|0⟩ overlaps them by
+        cos²(θ/2) = 0.55 and 0.45.  The shoulder of the larger peak must not
+        be returned as the second eigenvalue."""
+        np.random.seed(seed)
+        state = SimpleBlock(1, name="trial")
+        state.ry(0, float(2 * np.arccos(np.sqrt(0.55))))
+        qmegs = QMEGS(
+            unitary=SynthesizedTimeEvolutionBlock(n_qubits=1, operator=QubitOperator("Z0") * 0.5),
+            state=state,
+            n_shots=qarp.EXACT,
+            target_indices=[0, 1],
+            sigma=3.0,
+            T=100,
+            mode_dataset="analytical",
+        ).build()
+
+        np.testing.assert_allclose(sorted(qmegs.run()), [-0.5, 0.5], atol=0.01)
+
     def test_run_multiple_times_consistent(
         self, synthesized_unitary, simple_trial_state, target_indices_fixture
     ):

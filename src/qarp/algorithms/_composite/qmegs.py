@@ -198,8 +198,7 @@ class QMEGS(CompositeAlgorithm):
         self.q: Any = None  # grid spacing factor
         self.sigma = sigma  # truncation level
         self.eta = eta  # error tolerance
-        self._T_initial = T  # store initial time window for reset
-        self.T = T  # time window (may be updated in run)
+        self.T = T  # time window
         self.n_samples: Optional[int] = None
 
         # Results storage
@@ -583,8 +582,7 @@ class QMEGS(CompositeAlgorithm):
         if self.q is None or self.alpha is None or self.n_samples is None:
             raise ValueError("Algorithm parameters not set. Call build() before run().")
 
-        # Clear previous results and reset T to initial value
-        self.T = self._T_initial
+        # Clear previous results
         self.dataset = None
         self.res = None
         self.x_to_plot = []
@@ -593,10 +591,6 @@ class QMEGS(CompositeAlgorithm):
         # Generate measurement dataset
         dataset = self.generate_data()
         self.dataset = dataset
-
-        # Update T (time window) based on actual data range
-        t_list = np.array([x[0] for x in dataset])
-        self.T = max(t_list) - min(t_list)
 
         # Generate theta grid
         # J: number of grid points = floor(2π*T/q)
