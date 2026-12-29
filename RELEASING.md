@@ -66,13 +66,12 @@ in which the old name still works and emits a `DeprecationWarning`.
   notebooks, the LAPACK C++ build, the container CPU check).  If anything
   merged since, dispatch one:
   `gh workflow run nightly --ref develop`.
-* If anything merged since the last green `wheels` run, build the full
-  wheel matrix without publishing — a `workflow_dispatch` run skips the
+* Build the full wheel matrix without publishing, even if nothing merged
+  since the last green `wheels` run: the browser jobs run part of the test
+  suite with unpinned packages.  A `workflow_dispatch` run skips the
   PyPI job: `gh workflow run wheels --ref <release branch>` after step 2's
   branch is pushed.  The per-change `ci` job builds on Linux only; this is
   the first time macOS, Windows, aarch64 and the browser see the change.
-  The browser jobs run part of the test suite, so a change to a test can
-  fail them.
 
 ### 2. Release pull request
 
@@ -135,6 +134,9 @@ The tag push starts `wheels`: twenty-two wheels and the sdist, then the
 builds are green, approve it from the run page (*Review deployments*).
 Check the result in a clean venv:
 `pip install openqarp==X.Y.Z && python -c "import qarp; print(qarp.__version__)"`.
+Then open the page from `docs/source/installation.rst` (*In a web page*) in a
+browser, with `openqarp==X.Y.Z` in its install line: without a version,
+`micropip` falls back to the newest release that has a browser wheel.
 
 ### 7. GitHub Release and Zenodo
 
@@ -152,9 +154,10 @@ DOI (listed on the concept DOI's record,
 * **`main` push rejected** — see step 5.  Never loosen `main-integrity` to
   get a release through.
 * **A wheel build fails after the tag** — nothing is published, since
-  `publish` needs every build.  Fix on `develop` and release the next patch
-  version.  Do not move or recreate a pushed tag: `main` already points at
-  it, and PyPI never accepts the same version twice.
+  `publish` needs every build.  If only a download failed, re-run the failed
+  jobs.  Otherwise fix on `develop` and release the next patch version.  Do not
+  move or recreate a pushed tag: `main` already points at it, and PyPI never
+  accepts the same version twice.
 * **The PyPI upload fails part-way** — PyPI rejects a file it already has,
   so re-running `publish` fails on the files that made it.  Download the
   run's `cibw-*` artifacts (kept seven days) and upload only the missing

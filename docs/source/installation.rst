@@ -99,9 +99,11 @@ Save this as an ``.html`` file and open it:
    <pre id="out">Loading</pre>
    <script src="https://cdn.jsdelivr.net/pyodide/v314.0.2/full/pyodide.js"></script>
    <script type="module">
-     const py = await loadPyodide();
-     await py.loadPackage("micropip");
-     const result = await py.runPythonAsync(`
+     const out = document.getElementById("out");
+     try {
+       const py = await loadPyodide();
+       await py.loadPackage("micropip");
+       out.textContent = await py.runPythonAsync(`
    import micropip
    await micropip.install("openqarp")
 
@@ -119,7 +121,9 @@ Save this as an ``.html`` file and open it:
    engine.build([Sampler(ket=bell, n_shots=4000)])
    str(engine.run()[0])
    `);
-     document.getElementById("out").textContent = result;
+     } catch (error) {
+       out.textContent = error;
+     }
    </script>
 
 The Pyodide release decides the Python version, and there is a wheel for two:
@@ -128,28 +132,23 @@ The Pyodide release decides the Python version, and there is a wheel for two:
 * **Pyodide 0.29.4** and later 0.29 releases run Python 3.13.  Earlier
   releases cannot install the wheel.
 
-The first visit downloads about 55 MB.  About 15 MB of that is IPython and what
-it depends on, which only ``qarp.plotting`` needs.  A page that draws no
-circuits or histograms can leave it out:
-
-.. code-block:: javascript
-
-   await py.loadPackage(["micropip", "numpy", "scipy", "sympy", "networkx", "matplotlib"]);
-   await py.runPythonAsync(`
-   import micropip
-   await micropip.install("openqarp", deps=False)
-   `);
+The first visit downloads about 45 MB, more than half of it scipy, matplotlib and
+sympy.
 
 What a page cannot do:
 
 * **Threads and processes.**  The simulator runs on one thread, whatever
-  ``QARP_NUM_THREADS`` says.  Unless you load Pyodide in a web worker, that is
-  the thread that draws the page, which freezes during a long run.
+  ``QARP_NUM_THREADS`` says.  It is also the thread that draws the page, which
+  freezes during a long run.  A web worker avoids that, on a page served over
+  HTTP.  It has to be a module worker that imports ``pyodide.mjs``, since
+  Pyodide 314 does not load in a classic one, and plots in it need
+  ``matplotlib.use("agg")``.
 * **More than 26 qubits** in a statevector: the page's Python has a 32-bit
   address space.
 * **GPUs and remote devices.**  ``CudaqEngine`` needs a source build, and
-  ``RemoteOqtopusTransport`` a network connection that a page is not allowed to
-  open.  ``OqtopusEngine`` with ``LocalOqtopusTransport`` works.
+  ``RemoteOqtopusTransport`` needs a thread and a network connection that a page
+  is not allowed to open.  ``OqtopusEngine`` with ``LocalOqtopusTransport``
+  works.
 * **Most extras.**  ``[openfermion]`` works, on Python 3.14 only.  ``[mps]``,
   ``[hypergraph]``, ``[convex-optim]`` and ``[cliffordt]`` need packages that
   have no wheel for the browser.

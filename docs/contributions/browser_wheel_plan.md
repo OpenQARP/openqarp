@@ -17,7 +17,8 @@
 - Docs: `docs/source/installation.rst` (new section, and the list of platforms under
   *Requirements*), `README.rst` and its mirror `docs/source/getting_started.rst` (the
   wheels badge, its alt text, and the sentence that lists the wheels),
-  `RELEASING.md` (wheel count, pre-flight), `CHANGELOG.md`.
+  `RELEASING.md` (wheel count, pre-flight, the check after publishing, a failed build),
+  `CHANGELOG.md`.
 - `.gitignore`: `.pyodide_build/`, which a local build leaves in the source folder.
 - Records: `docs/contributions/browser_wheel_plan.md` (this file),
   `docs/contributions/README.md` (index row).
@@ -73,7 +74,7 @@ compile jobs each:
   `memory access out of bounds`.  Sampling raises up to 31 qubits and ends Python at 32.
 
 The first two points were measured on wheels built without the hidden symbols described
-under *Linking*, and the table and the test command on wheels built with them.
+under *Linking*, and hold on the wheels CI builds with them.
 
 Not tried: Safari itself.
 
@@ -124,21 +125,20 @@ the same triggers as the others: tags, weekly, on demand.  It sets
 `ci` stays as it is.
 
 **Extras and dependencies.**  An extra works in a page when its packages have a browser or
-pure-Python wheel.  Installed by name in Chrome, each extra gave:
+pure-Python wheel.  Installed by name in Chrome:
 
 | Extra | Pyodide 314.0.2 | Pyodide 0.29.5 |
 |---|---|---|
-| `[openfermion]` | works | needs a newer scipy than Pyodide has |
-| `[oqtopus]` | installs, but a page may not open the connection it needs | no wheel for `pydantic-core` |
-| `[mps]` | no wheel for `numba` | needs a newer scipy than Pyodide has |
+| `[openfermion]` | works | needs a newer numpy, scipy and matplotlib than Pyodide has |
+| `[oqtopus]` | installs; `RemoteOqtopusTransport` fails at its first call, which starts a thread | installs, but its SDK does not import |
+| `[mps]` | no wheel for `numba` and `psutil` | the same, and needs a newer scipy |
 | `[hypergraph]` | no wheel for `pandas<3` | needs a newer matplotlib than Pyodide has |
-| `[convex-optim]` | no wheel for `fastcache` | no wheel for `scs` |
-| `[cliffordt]` | no wheel for `numba` | no wheel for `numba` |
+| `[convex-optim]` | no wheel for `scs` and three others | the same |
+| `[cliffordt]` | no wheel for `numba`, `scs` and three others | the same |
 
-`ipython`, a runtime dependency, brings 12 more packages with it: the first visit downloads
-55 MB, and 41 MB when the page loads the other dependencies from Pyodide and installs with
-`deps=False`.  Without `ipython`, everything but `qarp.plotting` imports.
-Making `ipython` optional is not part of this plan.
+`ipython`, a runtime dependency, is 2.5 to 3 MB of the 43 to 45 MB a first visit downloads.
+Without it, everything but `qarp.plotting` imports.  Making `ipython` optional is not part
+of this plan.
 
 **Large registers.**  The crash above is not only the browser's.  The backend computes the
 size of a statevector as `1 << n_qubits`, and 0.2.1 does not check it.  On macOS it ends
@@ -253,9 +253,10 @@ The page in `installation.rst` is the example.
       *(2026-12-28)*
 - [x] Both wheels build and pass the test command; the wheel without the `thread_pool`
       change fails it.  *(2026-12-28)*  macOS arm64: 772 pass and 102 skip on each, and 15
-      fail without the change.  Each wheel has 37 exports, none of them SymEngine's or
-      csim's.  On both, `transpile_parallel` on two blocks gives what `transpile` gives one
-      at a time, and an exception thrown in a pool task reaches the caller.
+      fail without the change.  Each wheel has 37 exports (38 on top of #70), none of them
+      SymEngine's or csim's.  On both, `transpile_parallel` on two blocks gives what
+      `transpile` gives one at a time, and an exception thrown in a pool task reaches the
+      caller.
 - [x] The native C++ and Python suites pass.  *(2026-12-28)*  6826 Python tests.  Of the C++
       tests the three `BlasThreads` exit-handler ones fail on this Mac, as they do on
       `develop`.
@@ -283,7 +284,8 @@ No version of this plan was green-lit.  Measured against `408cc47`, the last ver
 the implementation:
 
 - The size check and the wheels go out in one release, not in two.
-- `installation.rst` also shows the shorter download without IPython.
-- `RELEASING.md` asks for a `wheels` run after any merge, not only after a C++ or packaging
-  change, because the browser jobs run part of the test suite.
+- `RELEASING.md` asks for a `wheels` run before every release, not only after a C++ or
+  packaging change, because the browser jobs run part of the test suite with unpinned
+  packages.  It also says to open the page after publishing, and to re-run failed jobs when
+  only a download failed.
 - One comment in `wheels.yml` counts the wheels, not two.
