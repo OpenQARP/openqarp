@@ -1,11 +1,11 @@
 # Publish a browser (Pyodide) wheel, so a web page can install openqarp from PyPI
 
-**Status:** Planned
+**Status:** Landed
 **Author:** Stefano Scali (+ Claude Code)
 **Date:** 2026-12-28
 **Tier:** Standard
 **Branch:** feature/browser-wheel
-**Green-lit:**
+**Green-lit:** waived by the author, 2026-12-29
 **Scope:**
 - C++: `src/qarpx/include/qarpx/parallel/thread_pool.h`,
   `src/qarpx/src/parallel/thread_pool.cpp` (no workers where there are no threads),
@@ -75,8 +75,7 @@ compile jobs each:
 The first two points were measured on wheels built without the hidden symbols described
 under *Linking*, and the table and the test command on wheels built with them.
 
-Not tried: the build on GitHub's runners (a Linux arm64 container builds both wheels and
-passes the test command), and Safari itself.
+Not tried: Safari itself.
 
 ## Design
 
@@ -264,7 +263,8 @@ The page in `installation.rst` is the example.
 ### Phase 2 — CI and docs
 
 - [x] `build_browser_wheels` in `wheels.yml`; `publish` needs it.  *(2026-12-28)*
-- [ ] `wheels` run on the branch by `workflow_dispatch`, green on Linux.
+- [x] `wheels` run on the branch by `workflow_dispatch`, green on Linux.  *(2026-12-29)*
+      All 22 wheels build; 772 tests pass on each browser wheel.
 - [x] `installation.rst`: a section with the page above and the limits (one thread, no
       processes, no GPU, 26 qubits, which extras work, which Pyodide goes with which
       Python); `README.rst` and its mirror; `RELEASING.md`; `CHANGELOG.md` under
@@ -279,6 +279,11 @@ fails until PyPI has the wheels.
 
 ## Deviations log
 
-- (empty — deviations from the green-lit plan are declared in the PR's
-  "Deviations from plan" section and folded back here before merge; silent
-  drift is the violation)
+No version of this plan was green-lit.  Measured against `408cc47`, the last version before
+the implementation:
+
+- The size check and the wheels go out in one release, not in two.
+- `installation.rst` also shows the shorter download without IPython.
+- `RELEASING.md` asks for a `wheels` run after any merge, not only after a C++ or packaging
+  change, because the browser jobs run part of the test suite.
+- One comment in `wheels.yml` counts the wheels, not two.
