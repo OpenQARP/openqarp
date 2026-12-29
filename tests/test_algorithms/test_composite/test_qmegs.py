@@ -235,6 +235,8 @@ class TestQMEGSRun:
         self, synthesized_unitary, simple_trial_state, target_indices_fixture
     ):
         target_indices, _, eigenvalues = target_indices_fixture
+        np.random.seed(42)
+
         qmegs = QMEGS(
             unitary=synthesized_unitary,
             state=simple_trial_state,
