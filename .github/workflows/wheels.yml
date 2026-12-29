@@ -1,9 +1,9 @@
 name: wheels
 
-# Twenty wheels per run is too heavy for every push: ci.yml compiles on Linux
-# for each change, so the wheel matrix runs on release tags, weekly, and on
-# demand.  One wheel per job: cibuildwheel would otherwise build the three
-# Python versions in sequence, tripling the wall time of every job.
+# Twenty-two wheels per run is too heavy for every push: ci.yml compiles on
+# Linux for each change, so the wheel matrix runs on release tags, weekly, and
+# on demand.  One wheel per job: cibuildwheel would otherwise build the Python
+# versions in sequence, multiplying the wall time of every job.
 on:
   push:
     tags: ["v*"]
@@ -64,6 +64,29 @@ jobs:
           # days at the 90-day default; publish consumes them inside the run.
           retention-days: 7
 
+  build_browser_wheels:
+    name: wheels · browser · ${{ matrix.py }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # The Python versions PyPI takes browser wheels for: each Pyodide
+        # release line runs one.
+        py: [cp313, cp314]
+    env:
+      CIBW_PLATFORM: pyodide
+      CIBW_BUILD: ${{ matrix.py }}-*
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build & test wheels
+        uses: pypa/cibuildwheel@v4.1.0   # its version pins the Pyodide versions
+      - uses: actions/upload-artifact@v6
+        with:
+          name: cibw-wheels-pyodide-${{ matrix.py }}
+          path: ./wheelhouse/*.whl
+          retention-days: 7
+
   build_sdist:
     name: sdist
     runs-on: ubuntu-latest
@@ -79,7 +102,7 @@ jobs:
 
   publish:
     name: Publish to PyPI (trusted publisher)
-    needs: [build_wheels, build_sdist]
+    needs: [build_wheels, build_browser_wheels, build_sdist]
     runs-on: ubuntu-latest
     # The trusted publisher on pypi.org names this repo, this file and the
     # `pypi` environment; the first upload creates the project.  A v* tag

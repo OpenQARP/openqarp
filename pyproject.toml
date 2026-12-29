@@ -20,6 +20,7 @@ license-files = ["LICENSE", "NOTICE", "LICENSES_bundled.txt"]
 keywords = ["quantum computing", "quantum algorithms", "quantum simulation", "quantum chemistry", "circuit compilation"]
 classifiers = [
     "Development Status :: 4 - Beta",
+    "Environment :: WebAssembly :: Emscripten",
     "Intended Audience :: Science/Research",
     "Topic :: Scientific/Engineering :: Physics",
     "Topic :: Scientific/Engineering :: Chemistry",
@@ -412,3 +413,17 @@ archs = ["AMD64"]
 before-all = "choco install ccache ninja -y"
 environment = { CMAKE_GENERATOR = "Ninja" }
 config-settings = { "cmake.define.QARP_USE_OPENMP" = "OFF", "cmake.define.CMAKE_C_COMPILER_LAUNCHER" = "ccache", "cmake.define.CMAKE_CXX_COMPILER_LAUNCHER" = "ccache" }
+
+[tool.cibuildwheel.pyodide]
+# "pyinit": the linker exports the module's entry point only.  Without it
+# csim's functions, which its type.hpp marks for export, stay visible.
+environment = { PYODIDE_BUILD_EXPORTS = "pyinit" }
+config-settings = { "cmake.define.QARP_USE_OPENMP" = "OFF", "cmake.define.QARP_FETCH_BOOST" = "ON" }
+# No version bounds: pip has to be free to take the newest hypothesis that has
+# a wheel for each Python.
+test-requires = ["pytest", "hypothesis"]
+# Only tests that start no process and no thread, which a page cannot do.
+test-command = [
+    "python {project}/scripts/ci/synthesis_smoke.py",
+    "python -m pytest -p no:cacheprovider {project}/tests/test_transpiler {project}/tests/test_operators {project}/tests/test_algorithms/test_primitives {project}/tests/test_blocks/test_mcm_execution.py {project}/tests/test_devices/test_noise_model.py {project}/tests/test_algorithms/test_composite/test_qpe.py",
+]

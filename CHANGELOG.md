@@ -35,6 +35,10 @@ All notable changes to OpenQARP are recorded here. The format follows
 - Extension contract: §20 lists `Command.remap_qubits`, the only way an
   extension can place an existing command, such as a `Measure` that records
   a cbit, on other qubits: no listed constructor takes cbits (#67).
+- Wheels for web pages: `micropip.install("openqarp")` works in Pyodide 314
+  (Python 3.14) and in Pyodide 0.29.4 and later 0.29 releases (Python 3.13).
+  `docs/source/installation.rst` has a page to start from and lists what a
+  page cannot do.
 
 ### Changed
 

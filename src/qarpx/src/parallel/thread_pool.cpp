@@ -68,6 +68,7 @@ void init_threading() {
 }
 
 ThreadPool::ThreadPool(std::size_t n_threads) {
+    if constexpr (!kHasThreads) return;
     if (n_threads == 0) n_threads = configured_thread_count();
 
     workers_.reserve(n_threads);
